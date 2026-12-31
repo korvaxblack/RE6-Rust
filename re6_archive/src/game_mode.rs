@@ -272,6 +272,10 @@ pub struct MercenariesRound {
     pub combo_bonus_pending: u32,
     /// Seconds left on a combo-bonus pickup buff (native +0x4278); 0 = inactive.
     pub combo_bonus_timer: f32,
+    /// Native Mercenaries stage-clear kill quota (`+0xa34`: 150 standard, 300 No Mercy).
+    pub kill_quota: u32,
+    /// True once `kills >= kill_quota` clears the stage early and commits the remaining time bonus.
+    pub cleared: bool,
 }
 
 impl MercenariesRound {
@@ -280,10 +284,16 @@ impl MercenariesRound {
     /// Combo-bonus pickup duration (`DAT_017984ac`).
     pub const COMBO_BONUS_DURATION: f32 = 30.0;
     pub const SCORE_CAP: u32 = 9_999_999;
+    /// Native Standard Mercenaries clear quota (`+0xa34`).
+    pub const KILL_QUOTA: u32 = 150;
     /// Time-up bonus is `remaining_seconds * 200`, rounded down to 100.
     pub const TIME_BONUS_RATE: f32 = 200.0;
 
     pub fn new() -> Self {
+        Self::for_quota(Self::KILL_QUOTA)
+    }
+
+    pub fn for_quota(kill_quota: u32) -> Self {
         Self {
             time_left: Self::START_TIME,
             score: 0,
@@ -292,11 +302,16 @@ impl MercenariesRound {
             combo_timer: 0.0,
             combo_bonus_pending: 0,
             combo_bonus_timer: 0.0,
+            kill_quota,
+            cleared: false,
         }
     }
-    pub fn is_over(&self) -> bool { self.time_left <= 0.0 }
+    pub fn is_over(&self) -> bool { self.time_left <= 0.0 || self.cleared }
 
     pub fn tick(&mut self, dt: f32) {
+        if self.cleared {
+            return;
+        }
         self.time_left = (self.time_left - dt).max(0.0);
         if self.combo_timer > 0.0 {
             self.combo_timer = (self.combo_timer - dt).max(0.0);
@@ -322,6 +337,12 @@ impl MercenariesRound {
         let mut bonus = combo_bonus_points(self.combo, bonus_type);
         if self.combo_bonus_timer > 0.0 { bonus = bonus.max(1000) }
         self.combo_bonus_pending = self.combo_bonus_pending.saturating_add(bonus).min(Self::SCORE_CAP);
+        if self.kill_quota > 0 && self.kills >= self.kill_quota {
+            self.cleared = true;
+            self.commit_combo();
+            let tb = self.time_bonus();
+            self.score = self.score.saturating_add(tb).min(Self::SCORE_CAP);
+        }
     }
 
     fn commit_combo(&mut self) {
@@ -369,6 +390,23 @@ mod tests {
         assert_eq!(GameMode::for_stage("s1200"), Some(GameMode::Mercenaries));
         assert_eq!(GameMode::for_stage("s1219"), Some(GameMode::Mercenaries));
         assert_eq!(GameMode::for_stage("s0101"), None);
+    }
+
+    #[test]
+    fn kill_quota_clears_round_and_awards_time_and_combo_bonus() {
+        let mut r = MercenariesRound::for_quota(3);
+        r.time_left = 50.0; // time_bonus = 50 * 200 = 10_000
+        r.kill(300);
+        r.kill(300);
+        assert!(!r.cleared && !r.is_over());
+        r.kill(300);
+        assert!(r.cleared && r.is_over());
+        // 3*300 base (900) + combo bonuses (0 + 40 + 100 = 140) + time bonus (10_000) = 11_040
+        assert_eq!(r.score, 11_040);
+        assert_eq!(r.combo_bonus_pending, 0);
+        // Clock freezes once cleared.
+        r.tick(5.0);
+        assert_eq!(r.time_left, 50.0);
     }
 
     #[test]

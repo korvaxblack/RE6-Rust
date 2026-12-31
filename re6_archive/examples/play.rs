@@ -3486,6 +3486,7 @@ fn main() {
     .add_systems(OnEnter(Screen::InGame), setup)
     .add_systems(Startup, (spawn_trainer, spawn_mod_menu))
     .init_resource::<ActiveInputSource>()
+    .init_resource::<CombatBanner>()
     .insert_resource(Trainer {
         open: std::env::var("TRAINER").is_ok(),
         unfolded: [false, false, false, true],
@@ -5314,6 +5315,27 @@ struct HudMerceTimer;
 struct HudMerceScore;
 #[derive(Component)]
 struct HudCrosshair;
+#[derive(Component)]
+struct HudCombatPrompt;
+#[derive(Component)]
+struct HudBonusBanner;
+
+/// Live Mercenaries combat callout banner (`+10s COUNTER KILL!`, `+7s COUP DE GRACE!`,
+/// `+30s TIME BONUS!`, `STAGE CLEAR!`).
+#[derive(Resource, Default)]
+struct CombatBanner {
+    text: String,
+    color: Color,
+    timer: f32,
+}
+
+impl CombatBanner {
+    fn show(&mut self, text: impl Into<String>, color: Color, secs: f32) {
+        self.text = text.into();
+        self.color = color;
+        self.timer = secs;
+    }
+}
 
 /// Per-character HUD identity (tag line + accent colour). PROVISIONAL: RE6's cockpit is a 3D
 /// dog tag (`Core.arc` `data/id/cockpit/dogtag.mod`) whose per-character text/emblem comes from
@@ -5851,6 +5873,10 @@ struct Player {
     hit_flinch_dir: Vec2,
     /// Smooth blend weight (`0..1`) for exhausted / critical-HP breathing posture.
     exhaust_w: f32,
+    /// Resident Evil 180° Quick-Turn (`Q` key) timer (`0.24 s` -> `0.0`) and start yaws.
+    quick_turn_t: f32,
+    quick_turn_start_yaw: f32,
+    quick_turn_cam_start: f32,
     /// Damped pelvis/spine landing absorb (`0..1`) triggered when touching down from a drop (`> 35 cm`).
     land_dip: f32,
     action_bank: Option<Lmt>,
@@ -7588,6 +7614,9 @@ fn setup(
         hit_flinch: 0.0,
         hit_flinch_dir: Vec2::new(0.0, -1.0),
         exhaust_w: 0.0,
+        quick_turn_t: 0.0,
+        quick_turn_start_yaw: 0.0,
+        quick_turn_cam_start: 0.0,
         land_dip: 0.0,
         action_bank,
         common_motion_bank,
@@ -7906,7 +7935,32 @@ fn setup(
                 TextFont { font_size: 16.0, ..default() },
                 TextColor(accent),
             ));
+            m.spawn((
+                HudBonusBanner,
+                Visibility::Hidden,
+                Text::new(""),
+                TextFont { font_size: 18.0, ..default() },
+                TextColor(Color::srgb(1.0, 0.85, 0.25)),
+            ));
         });
+
+    // Contextual RE6 Counter-Attack / Coup-de-Grâce action prompt (lower center).
+    commands.spawn((
+        HudCombatPrompt,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(50.0),
+            bottom: Val::Px(125.0),
+            margin: UiRect { left: Val::Px(-120.0), ..default() },
+            width: Val::Px(240.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Text::new(""),
+        TextFont { font_size: 22.0, ..default() },
+        TextColor(Color::srgb(1.0, 0.85, 0.25)),
+    ));
 
     // Center aim reticle (visible while aiming).
     commands
@@ -7960,13 +8014,19 @@ fn setup(
 /// Bottom-right health/stamina/ammo/tablets (`uIdLife00`) and floating cross selector
 /// (`uIdArmSelector00`) are rendered in 3D by `play_fx/hud.rs`.
 fn weapon_hud(
+    time: Res<Time>,
     round: Option<Res<Round>>,
-    players: Query<&Player>,
-    mut crosshair: Query<&mut Visibility, With<HudCrosshair>>,
-    mut m_timer: Query<&mut Text, (With<HudMerceTimer>, Without<HudMerceScore>)>,
-    mut m_score: Query<&mut Text, (With<HudMerceScore>, Without<HudMerceTimer>)>,
+    mut banner: ResMut<CombatBanner>,
+    players: Query<(&Transform, &Player)>,
+    enemies: Query<(&Transform, &Enemy), Without<Player>>,
+    mut crosshair: Query<&mut Visibility, (With<HudCrosshair>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
+    mut m_timer: Query<&mut Text, (With<HudMerceTimer>, Without<HudMerceScore>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
+    mut m_score: Query<&mut Text, (With<HudMerceScore>, Without<HudMerceTimer>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
+    mut prompt: Query<(&mut Visibility, &mut Text, &mut TextColor), (With<HudCombatPrompt>, Without<HudCrosshair>, Without<HudBonusBanner>, Without<HudMerceTimer>, Without<HudMerceScore>)>,
+    mut bonus_ui: Query<(&mut Visibility, &mut Text, &mut TextColor), (With<HudBonusBanner>, Without<HudCrosshair>, Without<HudCombatPrompt>, Without<HudMerceTimer>, Without<HudMerceScore>)>,
 ) {
-    let Ok(pl) = players.single() else { return };
+    let Ok((ptf, pl)) = players.single() else { return };
+    let dt = time.delta_secs();
     if let Ok(mut v) = crosshair.single_mut() {
         *v = if pl.aim_held && !pl.dead {
             Visibility::Inherited
@@ -7974,13 +8034,82 @@ fn weapon_hud(
             Visibility::Hidden
         };
     }
+    // Live contextual RE6 Counter-Attack / Coup-de-Grâce action prompt (exact same rules as melee).
+    if let Ok((mut pv, mut pt, mut pc)) = prompt.single_mut() {
+        if !pl.dead && pl.body_action.is_none() && !pl.low_posture() {
+            let cands: Vec<(Vec3, bool, bool, bool)> = enemies
+                .iter()
+                .filter(|(_, e)| e.health > 0.0 && e.action != EnemyAction::Death)
+                .map(|(etf, e)| {
+                    let counterable = matches!(e.action, EnemyAction::Attack | EnemyAction::Attack2 | EnemyAction::DashAttack) && !e.hit_done;
+                    let stunned = matches!(
+                        e.action,
+                        EnemyAction::DmgKneeDown
+                            | EnemyAction::DmgHead
+                            | EnemyAction::DmgHeadBack
+                            | EnemyAction::DmgLegL
+                            | EnemyAction::DmgLegR
+                            | EnemyAction::DmgFlash
+                            | EnemyAction::DmgFire
+                    );
+                    let efwd = etf.rotation * Vec3::Z;
+                    let to_p = Vec2::new(ptf.translation.x - etf.translation.x, ptf.translation.z - etf.translation.z).normalize_or_zero();
+                    let facing = Vec2::new(efwd.x, efwd.z).normalize_or_zero().dot(to_p) > 0.25;
+                    (etf.translation, counterable, stunned, facing)
+                })
+                .collect();
+            match pick_melee_target(ptf.translation, pl.yaw, &cands).map(|t| t.kind) {
+                Some(MeleeTargetKind::Counterable) => {
+                    *pv = Visibility::Inherited;
+                    pt.0 = "[F / RB] COUNTER!".into();
+                    pc.0 = Color::srgb(1.0, 0.85, 0.22);
+                }
+                Some(MeleeTargetKind::Stunned) => {
+                    *pv = Visibility::Inherited;
+                    pt.0 = "[F / RB] COUP DE GRACE".into();
+                    pc.0 = Color::srgb(0.32, 0.94, 1.0);
+                }
+                _ => {
+                    *pv = Visibility::Hidden;
+                }
+            }
+        } else {
+            *pv = Visibility::Hidden;
+        }
+    }
     if let Some(r) = round {
         let secs = r.0.time_left.max(0.0) as u32;
         if let Ok(mut t) = m_timer.single_mut() {
-            t.0 = format!("{:02}:{:02}", secs / 60, secs % 60);
+            t.0 = if r.0.cleared {
+                "CLEAR!".into()
+            } else {
+                format!("{:02}:{:02}", secs / 60, secs % 60)
+            };
         }
         if let Ok(mut t) = m_score.single_mut() {
-            t.0 = format!("SCORE {}  |  COMBO {}  |  KILLS {}", r.0.score, r.0.combo, r.0.kills);
+            t.0 = format!(
+                "SCORE {}  |  COMBO {}  |  KILLS {}/{}",
+                r.0.score, r.0.combo, r.0.kills, r.0.kill_quota
+            );
+        }
+        if r.0.cleared && banner.timer <= 0.0 {
+            banner.show(
+                format!("STAGE CLEAR! (+{} TIME BONUS)", r.0.time_bonus()),
+                Color::srgb(1.0, 0.88, 0.30),
+                6.0,
+            );
+        }
+    }
+    if banner.timer > 0.0 {
+        banner.timer = (banner.timer - dt).max(0.0);
+    }
+    if let Ok((mut bv, mut bt, mut bc)) = bonus_ui.single_mut() {
+        if banner.timer > 0.0 {
+            *bv = Visibility::Inherited;
+            bt.0 = banner.text.clone();
+            bc.0 = banner.color;
+        } else {
+            *bv = Visibility::Hidden;
         }
     }
 }
@@ -14658,6 +14787,7 @@ fn cover_edge_update(pl: &mut Player, tr: &mut Transform, cam_yaw: Option<f32>, 
 /// Gait selection, paired locomotion layers, stop/start gates, root motion and collision response.
 fn player_move(
     time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
     tuning: Res<Tuning>,
     col: Res<Collision>,
     traversal_col: Res<TraversalCollision>,
@@ -14675,6 +14805,29 @@ fn player_move(
     if pl.hitstop_timer > 0.0 {
         pl.hitstop_timer = (pl.hitstop_timer - dt).max(0.0);
         return;
+    }
+    // Iconic Resident Evil 180° Quick-Turn (`Q` key): smooth 0.24 s Hermite-eased spin of both
+    // character and camera to instantly face behind-player J'avo flank ambushers.
+    const QUICK_TURN_SECS: f32 = 0.24;
+    if keys.just_pressed(KeyCode::KeyQ)
+        && !pl.dead
+        && pl.body_action.is_none()
+        && !pl.low_posture()
+        && !pl.aim_held
+        && pl.quick_turn_t <= 0.0
+    {
+        pl.quick_turn_t = QUICK_TURN_SECS;
+        pl.quick_turn_start_yaw = pl.yaw;
+        pl.quick_turn_cam_start = cams.single().map_or(pl.yaw, |c| c.yaw);
+    }
+    if pl.quick_turn_t > 0.0 {
+        pl.quick_turn_t = (pl.quick_turn_t - dt).max(0.0);
+        let u = (1.0 - pl.quick_turn_t / QUICK_TURN_SECS).clamp(0.0, 1.0);
+        let smooth = u * u * (3.0 - 2.0 * u);
+        pl.yaw = pl.quick_turn_start_yaw + std::f32::consts::PI * smooth;
+        if let Ok(mut cam) = cams.single_mut() {
+            cam.yaw = pl.quick_turn_cam_start + std::f32::consts::PI * smooth;
+        }
     }
     if pl.ladder_arrival_lock {
         if pl.wish.length() < tuning.stick_gate {
@@ -17502,7 +17655,7 @@ fn animate_enemies(
     collision: Res<Collision>,
     anims: Res<EnemyAnims>,
     mut rights: ResMut<EnemyAttackRights>,
-    mut sound_q: ResMut<audio::SoundEventQueue>,
+    (mut sound_q, mut banner): (ResMut<audio::SoundEventQueue>, ResMut<CombatBanner>),
     mut round: Option<ResMut<Round>>,
     table: Res<ActionTable>,
     mut requests: EventWriter<ActionRequest>,
@@ -17994,6 +18147,11 @@ fn animate_enemies(
                         if let Some(r) = round.as_deref_mut() {
                             r.0.kill_scored(outcome.kill_score, 0);
                             r.0.add_time(outcome.kill_time_bonus);
+                            if is_counter {
+                                banner.show("+10s COUNTER KILL!", Color::srgb(1.0, 0.85, 0.22), 2.4);
+                            } else if stunned {
+                                banner.show("+7s COUP DE GRACE!", Color::srgb(0.32, 0.94, 1.0), 2.2);
+                            }
                             info!(
                                 "melee{} kill! (+{:.0}s time bonus, score={}, combo={})",
                                 if is_counter { " COUNTER" } else if stunned { " FINISHER" } else { "" },
@@ -18795,6 +18953,7 @@ fn collect_pickups(
     pickups: Query<(Entity, &Transform, &Pickup)>,
     mut hud: Option<ResMut<hud::NativeHudState>>,
     mut sound_q: ResMut<audio::SoundEventQueue>,
+    mut banner: ResMut<CombatBanner>,
     round: Option<ResMut<Round>>,
 ) {
     let (Some(mut round), Ok((ptf, mut pl))) = (round, player.single_mut()) else { return };
@@ -18805,10 +18964,16 @@ fn collect_pickups(
             MercenariesPickupKind::TimeBonus => {
                 round.0.add_time(pickup.seconds);
                 sound_q.0.push(audio::SoundEvent::CrystalPickup);
+                banner.show(
+                    format!("+{:.0}s TIME BONUS!", pickup.seconds),
+                    Color::srgb(0.30, 0.95, 0.85),
+                    2.4,
+                );
             }
             MercenariesPickupKind::ComboBonus => {
                 round.0.apply_combo_bonus();
                 sound_q.0.push(audio::SoundEvent::CrystalPickup);
+                banner.show("COMBO BONUS (30s)!", Color::srgb(1.0, 0.72, 0.22), 2.4);
             }
             MercenariesPickupKind::Item => {
                 use re6_archive::equipment::UtilityKind;

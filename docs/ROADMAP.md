@@ -67,8 +67,7 @@ seat blocks, some `attr`-flagged and likely event-gated). Details: `PLAYER_CONTR
    clock/score/combo constants. **Done (2026-12-23):** real round rules/constants extracted and
    implemented (`START_TIME=120`, `COMBO_WINDOW=15`, combo tier table, combo-buff 30 s, time-up
    bonus formula, score cap), FSM wave scripts parsed into `MercenariesStage::wave_scripts`.
-   Remaining: map id→name, confirm start slot order 3–7, FSM execution semantics, native early-end
-   kill quota (`+0xa34` ≥ 150/300) and time-up rng roll.
+   Remaining: map id→name, confirm start slot order 3–7, FSM execution semantics, and time-up rng roll (**Done 2026-12-31:** native 150-kill early-end quota `MercenariesRound::KILL_QUOTA` + automatic combo/time-bonus commit & HUD `CLEAR!` banner).
 3. **Gameplay objects**: instantiate `uItem` pickups / `uSm5923` time bonus / `uSm5924` combo bonus /
    wood boxes from the Soft `it`/`k` layouts; collect → `MercenariesRound::add_time`. **Done
    (2026-12-27):** time/combo pickup models + collection apply `add_time`/`apply_combo_bonus`,

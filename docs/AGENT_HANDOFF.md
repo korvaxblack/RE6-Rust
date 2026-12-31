@@ -6,6 +6,16 @@
 > **⚠ MANDATORY RULE — KEEP ONE-COMMAND COLLABORATOR SETUP IN SYNC (`scripts/setup_assets.py` & `README.md`):**
 > Whenever you add or require a new `.arc` archive, stage, character, enemy, weapon, or setup step, **update `scripts/setup_assets.py` (and `README.md` if commands change) in the same pass**. Our goal is that any collaborator or AI agent with legal access to Resident Evil 6 (PC) can run `python3 scripts/setup_assets.py` + `cargo run --release --example play -- s1200` and immediately reach our exact playable state without redoing reverse-engineering or setup work. Never commit copyrighted game binaries, `.arc`/`.fsm` assets, shader dumps, or mods to the public repo.
 
+> **▶ 2026-12-31 00:49 CST (pass 53) — RE6 MERCENARIES COMBAT READABILITY, NATIVE 150-KILL STAGE CLEAR QUOTA, & ICONIC 180° QUICK-TURN (`src/game_mode.rs`, `play.rs`, `docs/ROADMAP.md`). All tests pass (8/8 `game_mode`, 131/131 `play`), zero `play` warnings, release binary built, headless `s1200` `em00` verified (`/tmp/t_s1200_pass53.png`). No new `.arc` archives required (`scripts/setup_assets.py` stays in sync).**
+> - **Contextual `[F / RB] COUNTER!` & `[F / RB] COUP DE GRACE` HUD Prompts & Bonus Feed (`play.rs`):**
+>   - Added `HudCombatPrompt` (lower-center) driven by the exact `pick_melee_target` rules so players get a glowing gold `[F / RB] COUNTER!` prompt during enemy melee windups (`<= 235 cm`) and a cyan `[F / RB] COUP DE GRACE` prompt on stunned/flashed/burning J'avo.
+>   - Added `CombatBanner` / `HudBonusBanner` displaying live Mercenaries callouts (`+10s COUNTER KILL!`, `+7s COUP DE GRACE!`, `+{n}s TIME BONUS!`, `COMBO BONUS (30s)!`, `STAGE CLEAR! (+{bonus} TIME BONUS)`).
+> - **Native 150-Kill Mercenaries Stage Clear Quota (`src/game_mode.rs`, `play.rs`):**
+>   - Added `MercenariesRound::KILL_QUOTA = 150`, `kill_quota`, `cleared`, and `MercenariesRound::for_quota(u32)`. Hitting the kill quota freezes the clock, commits pending combo points, awards `time_bonus()` (`remaining_seconds * 200` floored to 100), and displays `CLEAR!` + `KILLS N/150` in the Mercenaries HUD.
+>   - Added unit test `game_mode::tests::kill_quota_clears_round_and_awards_time_and_combo_bonus`.
+> - **Resident Evil 180° Quick-Turn (`Q` key, `play.rs`):**
+>   - Added smooth `0.24 s` Hermite-eased 180° character + camera spin (`Player::quick_turn_t`) from free locomotion so players can instantly whip around to face Pass 52's behind-player J'avo flank ambushers.
+
 > **▶ 2026-12-31 00:05 CST (pass 52) — EQUAL-POWER 3D STEREO AUDIO PANNING (`PannedPcm`), TRAVERSAL & EXHAUSTION AUDIO, & OUT-OF-FOV FLANK AMBUSH / GUNFIRE SUPPRESSION AI (`src/enemy_ai.rs`, `play.rs`, `play_fx/audio.rs`, `docs/AUDIO_SYSTEM.md`). All tests pass (17/17 `enemy_ai`, 131/131 `play`), zero `play` warnings, release binary built, headless `s1200` `em01` verified (`/tmp/t_s1200_pass52.png`). No new `.arc` archives required (`scripts/setup_assets.py` stays in sync).**
 > - **Zero-copy equal-power 3D stereo panning (`play_fx/audio.rs`):**
 >   - Added `PannedPcm` / `PannedPcmDecoder` (`AddAudioSource`) + `stereo_pan_gains` (`pan` in `±0.88` via `FollowCam` right axis) so all enemy gunshots, vocals, swings, reloads, rolls, footsteps, ladder rungs, ledge landings, grenade blasts, and crate smashes pan smoothly left/right in 3D space without copying PCM buffers.
