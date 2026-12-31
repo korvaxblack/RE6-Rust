@@ -1,0 +1,56 @@
+# Build outputs
+/target/
+**/target/
+/tmp/
+*.log
+*.bk
+.DS_Store
+
+# Game binaries & emulators
+*.exe
+*.dll
+*.db
+*.vdf
+BH6.exe
+SmartSteamEmu/
+SmartSteamEmu*/
+Uninstall/
+nativePC/
+nativePC_dlc/
+extracted_assets/
+_OTHER/
+
+# Local-only: Ghidra/MCP project, agent state, saves, Steam emu config
+BH6-pyghidra-mcp/
+.zword/
+.pi/
+__pycache__/
+saves/
+save backup/
+save game 100 percent complete/
+local_save.txt
+steam_api.cdx
+steam_appid.txt
+steam_emu.ini
+steam_settings/
+CONFIG.ini
+
+# Reorganized layout (RE6-Project inside the working game install)
+tools/modding/
+tools/zword/
+tools/python/mt_framework_index.db
+scripts/cheat-engine-7.5/
+scripts/cheat-engine-7.5.zip
+scripts/*.CT
+traces/
+
+# Player mods & copyrighted game asset fixtures/dumps (never publish)
+mods/
+docs/shader_dumps/
+docs/reference/
+re6_archive/tests/fixtures/*.fsm
+re6_archive/f.png
+re6_archive/progress screencap/
+re6_archive/1
+.caps/
+problems/

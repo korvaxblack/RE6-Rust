@@ -1,0 +1,163 @@
+[package]
+name = "re6_archive"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+doctest = false
+
+[features]
+default = ["viewer"]
+# The Bevy mesh bridge remains separately selectable, but the default viewer feature pulls in
+# Bevy's full engine (window + PBR + camera) so `cargo run --example play` works without flags.
+# Use `--no-default-features` for the lightweight core-only build.
+bevy = ["dep:bevy"]
+viewer = ["bevy", "bevy/default"]
+
+[dependencies]
+flate2 = "1.1.10"
+# Mod manifests (docs/PLAYER_MODS.md); already in the tree via Bevy.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Raw Vulkan handles for the DLSS-NR bridge (src/bridge.rs); same version bevy uses.
+wgpu = { version = "24", default-features = false }
+ash = { version = "0.38", default-features = false }
+bevy = { version = "0.16", default-features = false, features = ["bevy_render"], optional = true }
+
+[[example]]
+name = "viewer"
+required-features = ["viewer"]
+
+[[example]]
+name = "play"
+required-features = ["viewer"]
+
+# Probe examples that use bevy_bridge/grip/bevy math; bare `cargo test` must skip them.
+
+[[example]]
+name = "probe_arms"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_attach"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_attach_fit"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_attach_frame"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_attach_pos"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_attach_rel"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_barrel"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_dequant"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_distort"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_fingerring"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_forend"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_grip"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_gripfit"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_handik"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_handik_solve"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_id9"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_ik"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_jointspace"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_len"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_offhand"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_partbind"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_pose"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_postrack"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_restrot"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_rot"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_rotframe"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_skin"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_skinned_mesh"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_tangents"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_tracks"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_u1"
+required-features = ["viewer"]
+
+[[example]]
+name = "probe_wrist_frame"
+required-features = ["viewer"]

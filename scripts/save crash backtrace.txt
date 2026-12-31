@@ -1,0 +1,263 @@
+Unhandled exception: page fault on execute access to 0x00000000 in 32-bit code (0x00000000).
+Register dump:
+ CS:0023 SS:002b DS:002b ES:002b FS:006b GS:0063
+ EIP:00000000 ESP:0031c4ac EBP:038861c0 EFLAGS:00210202(  R- --  I   - - - )
+ EAX:147d5d00 EBX:3fff1000 ECX:6df5c727 EDX:203f0350
+ ESI:00511f7f EDI:0031d638
+Stack dump:
+0x0031c4ac:  00000000 00000000 00000000 00000000
+0x0031c4bc:  00000000 00000000 00000000 00000000
+0x0031c4cc:  00000000 00000000 00000000 00000000
+0x0031c4dc:  0031c5f0 0031c4ec 7bd5992a 7bd7a240
+0x0031c4ec:  0031c550 7bd4e17b 0031c5f0 0031c51c
+0x0031c4fc:  00000002 00000000 0031c618 0031c514
+Backtrace:
+=>0 0x00000000 (0x038861c0)
+  1 0x028e0158 (0x0151f670)
+  2 0x01299950 in bh6 (+0xe99950) (0x00515450)
+  3 0xfffffad8 (0xe8f18b56)
+  4 0x00140014 (0x00140014)
+0x00000000: -- no code accessible --
+Modules:
+Module  Address                 Debug info      Name (137 modules)
+PE        400000- 18ab000       Export          bh6
+ELF     5fc87000-5fc8c000       Deferred        <wine-loader>
+PE-Wine 752d0000-752e8000       Deferred        avrt
+PE-Wine 75300000-7531a000       Deferred        winepulse
+PE-Wine 75330000-753f6000       Deferred        mmdevapi
+PE      75410000-7549e000       Deferred        xaudio2_7
+PE-Wine 754b0000-754de000       Deferred        xinput1_3
+PE-Wine 758f0000-75995000       Deferred        uxtheme
+PE-Wine 759b0000-759fc000       Deferred        winex11
+PE-Wine 75a10000-75a2b000       Deferred        version
+PE      75a40000-75bb1000       Deferred        steam_api
+PE-Wine 75bd0000-75f8c000       Deferred        oleaut32
+PE-Wine 75fa0000-761e6000       Deferred        gdiplus
+PE-Wine 76200000-76265000       Deferred        msvfw32
+PE-Wine 76280000-763f2000       Deferred        winmm
+PE-Wine 76410000-76476000       Deferred        msacm32
+PE-Wine 76490000-7656d000       Deferred        avifil32
+PE-Wine 76580000-765aa000       Deferred        hid
+PE-Wine 765c0000-76a67000       Deferred        comctl32
+PE-Wine 76a80000-76b74000       Deferred        dinput8
+PE-Wine 76b90000-76ce6000       Deferred        d3d9
+PE-Wine 76d00000-76d41000       Deferred        coml2
+PE-Wine 76d60000-76ea2000       Deferred        combase
+PE-Wine 76ec0000-772fd000       Deferred        ole32
+PE-Wine 77310000-77383000       Deferred        d3dxof
+PE-Wine 773a0000-77813000       Deferred        opengl32
+PE-Wine 77830000-78b59000       Deferred        wined3d
+PE-Wine 78b70000-78c31000       Deferred        d3dcompiler_47
+PE-Wine 78c50000-78f1f000       Deferred        d3dx9_43
+PE-Wine 78f30000-78f3f000       Deferred        psapi
+PE-Wine 78f50000-78f91000       Deferred        shcore
+PE-Wine 78fb0000-79096000       Deferred        shlwapi
+PE-Wine 790b0000-79d2e000       Deferred        shell32
+PE-Wine 79d40000-79d5e000       Deferred        nsi
+PE-Wine 79d70000-79db0000       Deferred        dnsapi
+PE-Wine 79dc0000-79e38000       Deferred        iphlpapi
+PE-Wine 79f30000-79f93000       Deferred        imm32
+PE-Wine 7a0b0000-7a0e7000       Deferred        win32u
+PE-Wine 7a100000-7a340000       Deferred        gdi32
+PE-Wine 7a350000-7a37a000       Deferred        zlib1
+PE-Wine 7a390000-7a857000       Deferred        user32
+PE-Wine 7aa80000-7abff000       Deferred        setupapi
+PE-Wine 7ac10000-7ae21000       Deferred        rpcrt4
+PE-Wine 7ae40000-7aecb000       Deferred        ws2_32
+PE-Wine 7aee0000-7b1ef000       Deferred        ucrtbase
+PE-Wine 7b200000-7b28b000       Deferred        sechost
+PE-Wine 7b2a0000-7b539000       Deferred        msvcrt
+PE-Wine 7b550000-7b63c000       Deferred        advapi32
+PE-Wine 7b650000-7bb7b000       Deferred        kernelbase
+PE-Wine 7bb90000-7bcf7000       Deferred        kernel32
+PE-Wine 7bd10000-7bfee000       Deferred        ntdll
+ELF     cf386000-cf3b1000       Deferred        libgpg-error.so.0
+ELF     cf3b1000-cf3d7000       Deferred        liblz4.so.1
+ELF     cf3d7000-cf4e4000       Deferred        libgcrypt.so.20
+ELF     cf4e4000-cf5cb000       Deferred        libsystemd.so.0
+ELF     cf5cb000-cf62b000       Deferred        libdbus-1.so.3
+ELF     cf658000-cf676000       Deferred        libxcb-glx.so.0
+ELF     cf676000-cf683000       Deferred        libcap.so.2
+ELF     d5421000-d549a000       Deferred        libmp3lame.so.0
+ELF     d549a000-d5500000       Deferred        libmpg123.so.0
+ELF     d5612000-d5674000       Deferred        libopus.so.0
+ELF     d5674000-d5700000       Deferred        libvorbisenc.so.2
+ELF     d5857000-d585c000       Deferred        librt.so.1
+ELF     d585c000-d5900000       Deferred        libsndfile.so.1
+ELF     d5a56000-d5a82000       Deferred        libvorbis.so.0
+ELF     d7685000-da845000       Deferred        libgallium-26.1.6-1pop0~1787580452~24.04~a5619ea.so
+ELF     da845000-dc5a5000       Deferred        libicudata.so.74
+ELF     dc5a5000-dc5db000       Deferred        liblzma.so.5
+ELF     dc5db000-dc7f4000       Deferred        libicuuc.so.74
+ELF     dc7f4000-dc822000       Deferred        libtinfo.so.6
+ELF     dc822000-dc9f7000       Deferred        libxml2.so.2
+ELF     dc9f7000-dca2f000       Deferred        libedit.so.2
+ELF     dca2f000-dca37000       Deferred        libatomic.so.1
+ELF     dca37000-e6516000       Deferred        libllvm.so.20.1
+ELF     e6534000-e65a5000       Deferred        libflac.so.12
+ELF     e65a5000-e6635000       Deferred        libpulsecommon-16.1.so
+ELF     e6635000-e6693000       Deferred        libpulse.so.0
+ELF     e6806000-e681b000       Deferred        libapparmor.so.1
+ELF     e681b000-e6830000       Deferred        winepulse.so
+ELF     e6c01000-e6c0b000       Deferred        libogg.so.0
+ELF     e7601000-e7609000       Deferred        libasyncns.so.0
+ELF     e80ad000-e80ba000       Deferred        libpciaccess.so.0
+ELF     e80ba000-e80e2000       Deferred        libdrm_intel.so.1
+ELF     e80e2000-e8102000       Deferred        libelf.so.1
+ELF     e8102000-e8158000       Deferred        libglx_mesa.so.0
+ELF     e8158000-e8194000       Deferred        libglx.so.0
+ELF     e8194000-e8210000       Deferred        libgldispatch.so.0
+ELF     e8210000-e827c000       Deferred        libgl.so.1
+ELF     e82a9000-e82b4000       Deferred        libffi.so.8
+ELF     e82b4000-e82ec000       Deferred        libgcc_s.so.1
+ELF     e856b000-e857a000       Deferred        libwayland-client.so.0
+ELF     e857a000-e857f000       Deferred        libxshmfence.so.1
+ELF     e857f000-e8584000       Deferred        libxcb-shm.so.0
+ELF     e8584000-e8597000       Deferred        libxcb-randr.so.0
+ELF     e8597000-e85a0000       Deferred        libxcb-sync.so.1
+ELF     e85a0000-e85ab000       Deferred        libxcb-xfixes.so.0
+ELF     e85ab000-e85b0000       Deferred        libxcb-present.so.0
+ELF     e85b0000-e85b7000       Deferred        libxcb-dri3.so.0
+ELF     e85b7000-e8674000       Deferred        libzstd.so.1
+ELF     e8674000-e868e000       Deferred        libdrm.so.2
+ELF     e868e000-e94fb000       Deferred        libvulkan_asahi.so
+ELF     e94fb000-e9588000       Deferred        libvulkan.so.1
+ELF     e9595000-e95a4000       Deferred        libdrm_amdgpu.so.1
+ELF     e95a4000-e95b5000       Deferred        libsensors.so.5
+ELF     e9e80000-e9e88000       Deferred        libxfixes.so.3
+ELF     e9e88000-e9e95000       Deferred        libxcursor.so.1
+ELF     e9e95000-e9eaa000       Deferred        libxi.so.6
+ELF     e9eaa000-e9eaf000       Deferred        libxcomposite.so.1
+ELF     e9eaf000-e9ebe000       Deferred        libxrandr.so.2
+ELF     e9ebe000-e9ecc000       Deferred        libxrender.so.1
+ELF     e9ecc000-e9ed4000       Deferred        libxxf86vm.so.1
+ELF     e9ed4000-e9ed9000       Deferred        libxinerama.so.1
+ELF     e9ed9000-e9eeb000       Deferred        libmd.so.0
+ELF     e9eeb000-e9f01000       Deferred        libbsd.so.0
+ELF     e9f01000-e9f08000       Deferred        libxdmcp.so.6
+ELF     e9f08000-e9f0d000       Deferred        libxau.so.6
+ELF     e9f0d000-e9f3b000       Deferred        libxcb.so.1
+ELF     e9f3b000-ea08d000       Deferred        libx11.so.6
+ELF     ea08d000-ea0a3000       Deferred        libxext.so.6
+ELF     ea0a5000-ea0aa000       Deferred        libx11-xcb.so.1
+ELF     ea0d0000-ea15a000       Deferred        winex11.so
+ELF     ea15a000-ea1fb000       Deferred        opengl32.so
+ELF     ea1fb000-ea200000       Deferred        dnsapi.so
+ELF     ea200000-ea206000       Deferred        ws2_32.so
+ELF     ea3cc000-ea3f8000       Deferred        libexpat.so.1
+ELF     ea3f8000-ea44c000       Deferred        libfontconfig.so.1
+ELF     ea44c000-ea46f000       Deferred        libbrotlicommon.so.1
+ELF     ea46f000-ea4ac000       Deferred        libpng16.so.16
+ELF     ea4ac000-ea4be000       Deferred        libbz2.so.1.0
+ELF     ea4be000-ea592000       Deferred        libfreetype.so.6
+ELF     ea592000-ea69c000       Deferred        libm.so.6
+ELF     ea6c9000-ea84c000       Deferred        win32u.so
+ELF     ea84c000-ea901000       Export          ntdll.so
+ELF     ea901000-eab3c000       Deferred        libc.so.6
+ELF     eab3d000-eab4b000       Deferred        libbrotlidec.so.1
+ELF     eab4b000-eab67000       Deferred        libz.so.1
+ELF     eab74000-eaba9000       Deferred        ld-linux.so.2
+Threads:
+process  tid      prio    name (all IDs are in hex)
+00000020 (D) L:\Games\Decomp\Resident Evil 6\BH6.exe
+	00000024    0 <== 
+	00000108    0     
+	0000010c    0     
+	00000110    0     
+	00000114    0     
+	00000118    0     wined3d_cs
+	0000011c    0     
+	00000120    0     wine_xinput_hid_update
+	00000124    0     wine_sechost_device_notify
+	00000130    0     
+	00000134    0     
+	00000138   15     audio_client_main
+	0000013c   15     
+	00000140   15     audio_client_timer
+	00000144    1     
+	00000148    0     
+	0000014c    0     
+	00000150    0     
+	00000154    0     
+	00000158    0     
+	0000015c    0     
+	00000160    0     
+	00000164    0     
+	00000168    0     
+	0000016c    0     
+	00000170    0     
+	00000174    0     
+	00000178    0     
+	0000017c    0     
+	00000180    0     
+	00000184    0     
+	00000188    0     
+	0000018c    0     
+	00000190    0     
+	00000194    0     
+	00000198    0     
+	0000019c    0     
+	000001a0    0     
+	000001a4    0     
+	000001a8    0     
+	000001ac    0     
+	000001c0    0     
+00000038 services.exe
+	0000003c    0     
+	00000040    0     wine_rpcrt4_server
+	0000004c    0     wine_rpcrt4_io
+	00000064    0     wine_rpcrt4_io
+	00000084    0     wine_rpcrt4_io
+	000000ac    0     wine_rpcrt4_io
+	000000c4    0     wine_threadpool_timerqueue
+	000000c8    0     
+	000000e8    0     wine_rpcrt4_io
+	000000ec    0     wine_threadpool_worker
+00000044 svchost.exe
+	00000048    0     
+	00000054    0     
+	00000058    0     wine_sechost_service
+0000005c winedevice.exe
+	00000060    0     
+	00000068    0     
+	0000006c    0     wine_sechost_service
+	00000070    0     
+	00000074    0     
+	00000078    0     
+	000000bc    0     
+	000000c0    0     
+0000007c winedevice.exe
+	00000080    0     
+	00000088    0     
+	0000008c    0     wine_sechost_service
+	00000090    0     
+	00000094    0     
+	00000098    0     
+	0000009c    0     
+	000000a0    0     
+000000a4 plugplay.exe
+	000000a8    0     
+	000000b0    0     
+	000000b4    0     wine_sechost_service
+	000000b8    0     wine_rpcrt4_server
+	00000128    0     wine_rpcrt4_io
+	0000012c    0     wine_threadpool_worker
+000000cc explorer.exe
+	000000d0    0     
+	000000d4    0     
+	000000d8    0     wine_rpcrt4_server
+000000e0 rpcss.exe
+	000000e4    0     
+	000000f0    0     
+	000000f4    0     wine_sechost_service
+	000000f8    0     wine_rpcrt4_server
+	000000fc    0     wine_rpcrt4_server
+	00000100    0     wine_rpcrt4_io
+000001b8 conhost.exe
+	000001bc    0     
+System information:
+    Wine build: wine-9.0 (Ubuntu 9.0~repack-4build3)
+    Platform: i386
+    Version: Windows 7
+    Host system: Linux
+    Host version: 7.0.11-76070011-generic
