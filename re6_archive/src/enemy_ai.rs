@@ -258,6 +258,12 @@ pub struct EnemyAi {
     pub taunt_cd: f32,
     /// Cooldown before this enemy can perform another lateral combat dodge (`StepL`/`StepR`).
     pub evade_cd: f32,
+    /// Cooldown before this enemy can raise blade `Guard` again (prevents guard-spam).
+    pub guard_cd: f32,
+    /// Brief gunfire-suppression timer (`2.2 s` on `on_hit`) keeping shooters moving/evading.
+    pub suppression_t: f32,
+    /// True when this enemy is currently outside the player's forward camera cone (flank ambush).
+    pub behind_player: bool,
     pub waypoints: Vec<[f32; 3]>,
     pub repath_cd: f32,
     pub strafe_dir: f32,
@@ -308,6 +314,9 @@ impl EnemyAi {
             speed_scale,
             taunt_cd: 2.2 + ((seed.wrapping_mul(13) % 7) as f32) * 0.65,
             evade_cd: 0.0,
+            guard_cd: 0.0,
+            suppression_t: 0.0,
+            behind_player: false,
             waypoints: Vec::new(),
             repath_cd: (seed % 7) as f32 * 0.08,
             strafe_dir: if seed % 2 == 0 { 1.0 } else { -1.0 },
@@ -332,6 +341,7 @@ impl EnemyAi {
     /// Returns `Some(true)` for knockdown, `Some(false)` for normal stagger, `None` for super-armor.
     pub fn on_hit(&mut self, dmg: f32, headshot: bool) -> Option<bool> {
         self.aware = true;
+        self.suppression_t = 2.2;
         self.poise_damage += if headshot { dmg * 1.35 } else { dmg };
         if self.poise_damage >= self.archetype.knockdown_poise() {
             self.poise_damage = 0.0;
@@ -425,6 +435,8 @@ impl EnemyAi {
         self.stagger_cd = (self.stagger_cd - dt).max(0.0);
         self.taunt_cd = (self.taunt_cd - dt).max(0.0);
         self.evade_cd = (self.evade_cd - dt).max(0.0);
+        self.guard_cd = (self.guard_cd - dt).max(0.0);
+        self.suppression_t = (self.suppression_t - dt).max(0.0);
         self.poise_damage = (self.poise_damage - dt * 65.0).max(0.0);
         self.unstick_t = (self.unstick_t - dt).max(0.0);
         self.strafe_timer -= dt;
@@ -578,7 +590,7 @@ impl EnemyAi {
                 } else {
                     self.strafe_dir
                 };
-                if self.flanking || ring_repulsion.abs() > 0.35 {
+                if self.flanking || ring_repulsion.abs() > 0.25 || self.suppression_t > 0.0 {
                     let gun_mid = 680.0 * self.stage_profile.ring_scale;
                     let radial_bias = ((dist_xz - gun_mid) / 220.0).clamp(-0.30, 0.30);
                     let flank_yaw = yaw_to_player + spread_dir * (1.32 - radial_bias);
@@ -652,9 +664,15 @@ impl EnemyAi {
                     rights.release(id);
                     self.token_hold_t = 0.0;
                 } else {
-                    // Token holders sprint aggressively (`> 210 cm`, or `> 185 cm` when player is
-                    // reloading/healing/downed) to close the gap and deliver a decisive slash.
-                    let run_thresh = if player_vulnerable { 185.0 } else { 210.0 };
+                    // Token holders sprint aggressively (`> 210 cm`, `> 185 cm` when player is
+                    // vulnerable, or `> 160 cm` when flanking behind the player's camera cone).
+                    let run_thresh = if self.behind_player {
+                        160.0
+                    } else if player_vulnerable {
+                        185.0
+                    } else {
+                        210.0
+                    };
                     return AiDecision {
                         intent: if dist_xz > run_thresh { AiIntent::Run } else { AiIntent::Walk },
                         target_yaw: steer_yaw,
@@ -680,10 +698,12 @@ impl EnemyAi {
                 // Native `cEm1000ActAtkOneHandGuard` (`BH6.exe 0x6a6680`, `gcca 112/113`): blade
                 // J'avo aimed at in close-mid range can raise their weapon to deflect body shots.
                 if self.weapon_class == EnemyWeaponClass::MeleeBlade
+                    && self.guard_cd <= 0.0
                     && has_los
                     && (220.0..=520.0).contains(&dist_xz)
                     && id % 4 == 1
                 {
+                    self.guard_cd = 6.5;
                     return AiDecision {
                         intent: AiIntent::Guard,
                         target_yaw: yaw_to_player,
@@ -736,7 +756,8 @@ impl EnemyAi {
         // Non-attacker inside combat ring: maintain spacing and actively walk along a flank arc
         // (never ice-skating sideways in Idle), alternating with brief menacing pauses & taunts.
         if dy.abs() < 150.0 && dist_xz <= ring_max {
-            if dist_xz < ring_min {
+            let eff_ring_min = if self.behind_player { ring_min * 0.85 } else { ring_min };
+            if dist_xz < eff_ring_min {
                 return AiDecision {
                     intent: AiIntent::BackStep,
                     target_yaw: yaw_to_player,
@@ -752,7 +773,7 @@ impl EnemyAi {
             };
             if self.flanking || ring_repulsion.abs() > 0.35 {
                 // Tangential orbit with gentle radial centering toward mid-ring.
-                let mid = (ring_min + ring_max) * 0.5;
+                let mid = (eff_ring_min + ring_max) * 0.5;
                 let radial_bias = ((dist_xz - mid) / 140.0).clamp(-0.35, 0.35);
                 let flank_yaw = yaw_to_player + spread_dir * (1.28 - radial_bias);
                 return AiDecision {
@@ -762,8 +783,8 @@ impl EnemyAi {
                 };
             }
             // Non-attacker pausing inside the combat ring: periodically taunt/threaten the player
-            // (suppressed when the player is reloading/healing/downed so packs stay threatening).
-            if self.taunt_cd <= 0.0 && !player_vulnerable {
+            // (suppressed when the player is vulnerable or facing away).
+            if self.taunt_cd <= 0.0 && !player_vulnerable && !self.behind_player {
                 self.taunt_cd = self.stage_profile.taunt_cd_base + ((id.wrapping_mul(29) % 7) as f32) * 0.65;
                 return AiDecision {
                     intent: AiIntent::Taunt,
@@ -1353,5 +1374,77 @@ mod tests {
             6, [0.0, 0.0, 520.0], 0.0, [0.0, 0.0, 0.0], 0.016, 0.0, 0, None, &mut rights, true, false, 0.0, false,
         );
         assert_eq!(dec.intent, AiIntent::RunFire);
+    }
+
+    #[test]
+    fn blade_guard_respects_cooldown_and_firearms_spread_into_crossfire() {
+        let mut rights = AttackRights::default();
+        assert!(rights.try_acquire(99, 0));
+        let mut blade = EnemyAi::with_loadout(
+            5,
+            EnemyArchetype::Skirmisher,
+            EnemyWeaponClass::MeleeBlade,
+            StageAiProfile::for_stage("s1200"),
+        );
+        blade.alert();
+        let first = blade.think_combat(
+            5, [0.0, 0.0, 350.0], 0.0, [0.0, 0.0, 0.0], 0.016, 0.0, 0, None, &mut rights, true, true, 0.0, false,
+        );
+        assert_eq!(first.intent, AiIntent::Guard);
+        assert!(blade.guard_cd > 5.0, "guard must set cooldown");
+        blade.evade_cd = 0.0;
+        let second = blade.think_combat(
+            5, [0.0, 0.0, 350.0], 0.0, [0.0, 0.0, 0.0], 0.016, 0.0, 0, None, &mut rights, true, true, 0.0, false,
+        );
+        assert_ne!(second.intent, AiIntent::Guard, "must not guard-spam during guard_cd");
+
+        // Stacked firearm J'avo on burst cooldown with ring_repulsion > 0.25 fans out laterally.
+        let mut shooter = EnemyAi::with_loadout(
+            13,
+            EnemyArchetype::Heavy,
+            EnemyWeaponClass::Firearm,
+            StageAiProfile::for_stage("s1200"),
+        );
+        shooter.alert();
+        shooter.flanking = false;
+        let crossfire = shooter.think_combat(
+            13, [0.0, 0.0, 700.0], 0.0, [0.0, 0.0, 0.0], 0.016, 1.5, 0, None, &mut rights, true, false, 0.30, false,
+        );
+        assert_eq!(crossfire.intent, AiIntent::Walk);
+    }
+
+    #[test]
+    fn behind_player_ambush_and_gunfire_suppression_sharpen_ai() {
+        let mut rights = AttackRights::default();
+        assert!(rights.try_acquire(1, 0));
+        // Token holder behind the player's camera cone sprints even at 175 cm (normal walks < 210).
+        let mut ambusher = EnemyAi::with_loadout(
+            1,
+            EnemyArchetype::Skirmisher,
+            EnemyWeaponClass::Unarmed,
+            StageAiProfile::for_stage("s1200"),
+        );
+        ambusher.alert();
+        ambusher.behind_player = true;
+        let dec = ambusher.think_combat(
+            1, [0.0, 0.0, 175.0], 0.0, [0.0, 0.0, 0.0], 0.016, 0.0, 0, None, &mut rights, true, false, 0.0, false,
+        );
+        assert_eq!(dec.intent, AiIntent::Run);
+
+        // Suppressed firearm J'avo refuses to Idle in its hold band and repositions laterally.
+        let mut shooter = EnemyAi::with_loadout(
+            13,
+            EnemyArchetype::Heavy,
+            EnemyWeaponClass::Firearm,
+            StageAiProfile::for_stage("s1200"),
+        );
+        shooter.alert();
+        shooter.flanking = false;
+        let _ = shooter.on_hit(40.0, false);
+        assert!(shooter.suppression_t > 1.5);
+        let sup = shooter.think_combat(
+            13, [0.0, 0.0, 700.0], 0.0, [0.0, 0.0, 0.0], 0.016, 1.5, 0, None, &mut rights, true, false, 0.0, false,
+        );
+        assert_eq!(sup.intent, AiIntent::Walk);
     }
 }

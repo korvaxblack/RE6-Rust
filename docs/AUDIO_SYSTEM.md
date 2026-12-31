@@ -26,11 +26,15 @@ Status: **Implemented (v2)** in [audio.rs](file:///media/montel/Extreme%20SSD/Ga
 | **Enemy (`uEm1000`) ambient / taunt** | `snd_em1000_10.srq` | `508, 515, 520` | `0.56–1.19 s` | `EnemyAction::Taunt` / `Walk` within `1600 cm` (per-enemy `3.2–5.5 s`, global `1.9 s` cooldown) |
 | **Enemy (`uEm1000`) attack & swing** | `snd_em1000_10.srq` (`525, 530`), `snd_em1000_body.srq` (`150,155,160`) | `525, 530` + `150..160` | `0.29–0.78 s` | Transition into `EnemyAction::Attack` within `1600 cm` |
 | **Enemy (`uEm1000`) death** | `snd_em1000_10.srq` | `515, 530` | `0.78–1.19 s` | Transition into `EnemyAction::Death` within `2200 cm` |
-| **Enemy (`uEm1000`) pain / flesh / head** | `snd_em1000_10.srq` (`500..504`), `snd_em1000_body.srq` (`50..75`) | Handled in `gunfire.rs` | `0.56 s` vocal | Bullet & melee hits in `gunfire::fire_fx` |
+| **Enemy (`uEm1000`) pain / flesh / head** | `snd_em1000_10.srq` (`500..504`), `snd_em1000_body.srq` (`50..75`) | Handled in `gunfire.rs` + `audio.rs` (`DmgFlash`/`DmgFire`) | `0.56 s` vocal | Bullet, melee, flash, & incendiary hits |
+| **Enemy (`uEm1000`) per-weapon firearms & reload** | `snd_wp1200` (SMG), `1201` (Sniper), `1202` (AR), `1204` (RPG) | `#100` (fire), `#300` (reload) | `0.19–0.62 s` | `RangedFire` / `RunFire` shots & `RangedReload` |
+| **Grenade / bomb detonations** | `snd_wp1090` (Hand), `1091` (Flash), `1092` (Fire), `1093` (Remote) | `#300` / `#200` | `0.42–6.07 s` | `SoundEvent::GrenadeBlast` from throwables & Grenade Launcher (`1080`) |
+| **Mercenaries crates & bonus crystals** | `snd_sm1078.srq` (wood box), `snd_sm5923.srq` (bonus crystal) | `#550`/`#300`, `#510` | `1.39 s` / `1.46 s` | `SoundEvent::WoodBoxSmash` & `SoundEvent::CrystalPickup` |
 
-## Distance Attenuation & Crowd Cooldowns
+## Distance Attenuation, 3D Stereo Panning, & Crowd Cooldowns
 
 - **Quadratic falloff**: `atten(dist, max_dist) = clamp(1 - dist / max_dist, 0, 1)^2` so distant enemies fade naturally without cluttering the mix.
+- **Equal-power 3D stereo panning (`PannedPcm`)**: All enemy SE, grenade blasts, and crate smashes pan left/right via `FollowCam` right-axis dot product (`stereo_pan_gains`, clamped `±0.88`, zero-copy `Arc<[i16]>`).
 - **Crowd vocal budget**: `global_enemy_vocal_cd` (`2.2 s` for ambient/taunt growls, `0.45 s` floor after attack yells) + per-enemy `enemy_vocal_cd` (`2.5–6.0 s`) prevent No Mercy crowds from stacking simultaneous vocals.
 
 ## Planned Next Steps
@@ -38,4 +42,3 @@ Status: **Implemented (v2)** in [audio.rs](file:///media/montel/Extreme%20SSD/Ga
 1. **LMT `coll-1` sound-event parsing (`re6_archive/src/lmt.rs`)**: Parse native motion collection-1 SE event tracks directly from `.lmt` blocks so footsteps, cloth rustles, weapon Foley, and enemy swing whooshes fire on exact authored animation frames instead of phase-threshold heuristics.
 2. **Per-surface floor material switching (`snd_mtf01..30`)**: Query the `.sbc` triangle surface material under the feet to select metal (`mtf07/08`), gravel/dirt, wood, or water banks automatically per stage.
 3. **Enemy family audio banks**: Add `uEm5000` (Urban Chaos zombies) and `uEm2200`/boss `.srq` mappings to `EnemyFamilySpec` in Milestone 3.
-4. **3D spatial panning**: Route enemy SE through Bevy spatial audio or stereo pan computed from camera-right dot product.

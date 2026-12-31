@@ -5,19 +5,109 @@
 //! locomotion/combat/traversal states and enemy AI states with distance attenuation and cooldown
 //! budgets. See `docs/AUDIO_SYSTEM.md` and `docs/SOUND_FORMAT.md`.
 use super::*;
-use bevy::audio::Volume;
+use bevy::audio::{AddAudioSource, Volume};
 use re6_archive::sound;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<CharacterAudio>().add_systems(
-        PostUpdate,
-        (tick_player_audio, tick_enemy_audio)
-            .after(TransformSystem::TransformPropagate)
-            .run_if(in_state(Screen::InGame)),
-    );
+    app.add_audio_source::<PannedPcm>()
+        .init_resource::<CharacterAudio>()
+        .init_resource::<SoundEventQueue>()
+        .add_systems(
+            PostUpdate,
+            (tick_player_audio, tick_enemy_audio)
+                .after(TransformSystem::TransformPropagate)
+                .run_if(in_state(Screen::InGame)),
+        );
 }
+
+/// Zero-copy stereo-panned wrapper around an existing `Arc<[i16]>` stereo PCM buffer.
+#[derive(Asset, TypePath, Clone)]
+pub struct PannedPcm {
+    samples: Arc<[i16]>,
+    gain_l: f32,
+    gain_r: f32,
+}
+
+pub struct PannedPcmDecoder {
+    samples: Arc<[i16]>,
+    idx: usize,
+    gain_l: f32,
+    gain_r: f32,
+}
+
+impl Iterator for PannedPcmDecoder {
+    type Item = i16;
+    fn next(&mut self) -> Option<i16> {
+        let s = *self.samples.get(self.idx)?;
+        let g = if self.idx & 1 == 0 { self.gain_l } else { self.gain_r };
+        self.idx += 1;
+        Some(((s as f32) * g).clamp(-32768.0, 32767.0) as i16)
+    }
+}
+
+impl bevy::audio::Source for PannedPcmDecoder {
+    fn current_frame_len(&self) -> Option<usize> {
+        Some(self.samples.len().saturating_sub(self.idx))
+    }
+    fn channels(&self) -> u16 {
+        2
+    }
+    fn sample_rate(&self) -> u32 {
+        sound::RATE
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs_f32(
+            self.samples.len() as f32 / 2.0 / sound::RATE as f32,
+        ))
+    }
+}
+
+impl Decodable for PannedPcm {
+    type DecoderItem = i16;
+    type Decoder = PannedPcmDecoder;
+    fn decoder(&self) -> PannedPcmDecoder {
+        PannedPcmDecoder {
+            samples: self.samples.clone(),
+            idx: 0,
+            gain_l: self.gain_l,
+            gain_r: self.gain_r,
+        }
+    }
+}
+
+/// Equal-power stereo panning gains (`pan` in `-1.0..=1.0`, clamped to `±0.88` so hard-panned
+/// sources stay audible in both ears; `gain_l = gain_r = 1.0` at center `pan = 0.0`).
+fn stereo_pan_gains(pan: f32) -> (f32, f32) {
+    let p = pan.clamp(-0.88, 0.88);
+    let theta = (p + 1.0) * std::f32::consts::FRAC_PI_4;
+    (theta.cos() * std::f32::consts::SQRT_2, theta.sin() * std::f32::consts::SQRT_2)
+}
+
+fn world_pan(cam_tf: Option<&GlobalTransform>, listener_pos: Vec3, src_pos: Vec3) -> f32 {
+    let to_src = Vec2::new(src_pos.x - listener_pos.x, src_pos.z - listener_pos.z);
+    if to_src.length_squared() < 25.0 {
+        return 0.0;
+    }
+    let dir = to_src.normalize();
+    let right = cam_tf.map_or(Vec2::X, |c| {
+        let r = c.right();
+        Vec2::new(r.x, r.z).normalize_or(Vec2::X)
+    });
+    right.dot(dir).clamp(-1.0, 1.0)
+}
+
+/// One-shot world sound events emitted by combat/utility/pickup systems and played by `audio.rs`.
+#[derive(Clone, Copy, Debug)]
+pub enum SoundEvent {
+    GrenadeBlast { kind: re6_archive::equipment::UtilityKind, pos: Vec3 },
+    WoodBoxSmash { pos: Vec3 },
+    CrystalPickup,
+}
+
+#[derive(Resource, Default)]
+pub struct SoundEventQueue(pub Vec<SoundEvent>);
 
 #[derive(Resource, Default)]
 struct CharacterAudio {
@@ -40,12 +130,27 @@ struct CharacterAudio {
     voice_hurt: Vec<Handle<gunfire::Pcm>>,
     voice_downed: Vec<Handle<gunfire::Pcm>>,
     voice_death: Vec<Handle<gunfire::Pcm>>,
-    // Enemy (`uEm1000` J'avo) vocal, swing, & firearm pools.
+    // Enemy (`uEm1000` J'avo) vocal, swing, roll, & per-weapon firearm pools.
     enemy_ambient: Vec<Handle<gunfire::Pcm>>,
+    enemy_alert: Vec<Handle<gunfire::Pcm>>,
     enemy_attack: Vec<Handle<gunfire::Pcm>>,
+    enemy_pain_elem: Vec<Handle<gunfire::Pcm>>,
     enemy_death: Vec<Handle<gunfire::Pcm>>,
     enemy_swing: Vec<Handle<gunfire::Pcm>>,
+    enemy_roll: Vec<Handle<gunfire::Pcm>>,
     enemy_gunshot: Vec<Handle<gunfire::Pcm>>,
+    enemy_gun_smg: Vec<Handle<gunfire::Pcm>>,
+    enemy_gun_sniper: Vec<Handle<gunfire::Pcm>>,
+    enemy_gun_ar: Vec<Handle<gunfire::Pcm>>,
+    enemy_gun_rpg: Vec<Handle<gunfire::Pcm>>,
+    enemy_gun_reload: Vec<Handle<gunfire::Pcm>>,
+    // World combat & prop pools (grenades/bombs, breakable wood boxes, bonus crystals).
+    blast_hand: Vec<Handle<gunfire::Pcm>>,
+    blast_flash: Vec<Handle<gunfire::Pcm>>,
+    blast_fire: Vec<Handle<gunfire::Pcm>>,
+    blast_remote: Vec<Handle<gunfire::Pcm>>,
+    wood_box_smash: Vec<Handle<gunfire::Pcm>>,
+    crystal_pickup: Vec<Handle<gunfire::Pcm>>,
     // Player edge-detection state.
     last_phase: f32,
     last_body: Option<ActionId>,
@@ -56,6 +161,7 @@ struct CharacterAudio {
     last_dead: bool,
     player_cd: f32,
     voice_cd: f32,
+    exhaust_breath_cd: f32,
     // Enemy tracking & cooldown budgets.
     enemy_prev_action: HashMap<Entity, EnemyAction>,
     enemy_prev_shots: HashMap<Entity, u8>,
@@ -229,10 +335,22 @@ fn ensure_loaded(audio: &mut CharacterAudio, pcm: &mut Assets<gunfire::Pcm>, fem
         &[508, 515, 520],
         pcm,
     );
+    audio.enemy_alert = load_reqs(
+        &root,
+        "uEm1000/sound/se/em/em1000/snd_em1000_10.srq",
+        &[510, 520],
+        pcm,
+    );
     audio.enemy_attack = load_reqs(
         &root,
         "uEm1000/sound/se/em/em1000/snd_em1000_10.srq",
         &[525, 530],
+        pcm,
+    );
+    audio.enemy_pain_elem = load_reqs(
+        &root,
+        "uEm1000/sound/se/em/em1000/snd_em1000_10.srq",
+        &[500, 502, 504],
         pcm,
     );
     audio.enemy_death = load_reqs(
@@ -247,12 +365,34 @@ fn ensure_loaded(audio: &mut CharacterAudio, pcm: &mut Assets<gunfire::Pcm>, fem
         &[150, 155, 160],
         pcm,
     );
+    audio.enemy_roll = load_reqs(
+        &root,
+        "uEm1000/sound/se/em/em1000/snd_em1000_body.srq",
+        &[200, 205],
+        pcm,
+    );
     audio.enemy_gunshot = load_reqs(
         &root,
         "uWp1012/sound/se/wp/snd_wp1012.srq",
         &[0],
         pcm,
     );
+    // Native per-weapon J'avo firearm banks (`uWp1200` SMG, `1201` Sniper, `1202` AR, `1204` RPG).
+    audio.enemy_gun_smg = load_reqs(&root, "uWp1200/sound/se/wp/snd_wp1200.srq", &[100], pcm);
+    audio.enemy_gun_sniper = load_reqs(&root, "uWp1201/sound/se/wp/snd_wp1201.srq", &[100], pcm);
+    audio.enemy_gun_ar = load_reqs(&root, "uWp1202/sound/se/wp/snd_wp1202.srq", &[100], pcm);
+    audio.enemy_gun_rpg = load_reqs(&root, "uWp1204/sound/se/wp/snd_wp1204.srq", &[100], pcm);
+    audio.enemy_gun_reload = load_reqs(&root, "uWp1200/sound/se/wp/snd_wp1200.srq", &[300], pcm);
+    if audio.enemy_gun_reload.is_empty() {
+        audio.enemy_gun_reload = load_reqs(&root, "uWp1202/sound/se/wp/snd_wp1202.srq", &[300], pcm);
+    }
+    // Native throwable detonations (`uWp1090..1093`) & Mercenaries breakable crates / bonus crystals.
+    audio.blast_hand = load_reqs(&root, "uWp1090/sound/se/wp/snd_wp1090.srq", &[300], pcm);
+    audio.blast_flash = load_reqs(&root, "uWp1091/sound/se/wp/snd_wp1091.srq", &[200], pcm);
+    audio.blast_fire = load_reqs(&root, "uWp1092/sound/se/wp/snd_wp1092.srq", &[300], pcm);
+    audio.blast_remote = load_reqs(&root, "uWp1093/sound/se/wp/snd_wp1093.srq", &[200], pcm);
+    audio.wood_box_smash = load_reqs(&root, "uSm1078/sound/se/sm/snd_sm1078.srq", &[550, 300], pcm);
+    audio.crystal_pickup = load_reqs(&root, "uSm5923/sound/se/sm/snd_sm5923.srq", &[510], pcm);
 
     info!(
         "character audio v2: steps c/m/g {}/{}/{} voice eff/mel/hrt/dwn/die {}/{}/{}/{}/{} enemy amb/atk/die/swg {}/{}/{}/{}",
@@ -281,6 +421,37 @@ fn spawn_se(commands: &mut Commands, handle: Handle<gunfire::Pcm>, volume: f32) 
     ));
 }
 
+fn spawn_se_panned(
+    commands: &mut Commands,
+    pcm: &Assets<gunfire::Pcm>,
+    panned: &mut Assets<PannedPcm>,
+    handle: Handle<gunfire::Pcm>,
+    volume: f32,
+    pan: f32,
+) {
+    if volume <= 0.01 {
+        return;
+    }
+    if pan.abs() < 0.06 {
+        spawn_se(commands, handle, volume);
+        return;
+    }
+    if let Some(src) = pcm.get(&handle) {
+        let (gain_l, gain_r) = stereo_pan_gains(pan);
+        let h = panned.add(PannedPcm {
+            samples: src.0.clone(),
+            gain_l,
+            gain_r,
+        });
+        commands.spawn((
+            AudioPlayer::<PannedPcm>(h),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume.clamp(0.0, 1.0))),
+        ));
+    } else {
+        spawn_se(commands, handle, volume);
+    }
+}
+
 fn phase_crossed(prev: f32, cur: f32, mark: f32) -> bool {
     if cur >= prev {
         prev < mark && cur >= mark
@@ -293,16 +464,71 @@ fn tick_player_audio(
     mut commands: Commands,
     time: Res<Time>,
     mut pcm: ResMut<Assets<gunfire::Pcm>>,
+    mut panned: ResMut<Assets<PannedPcm>>,
     mut audio: ResMut<CharacterAudio>,
+    mut queue: ResMut<SoundEventQueue>,
     players: Query<(&Player, &Transform)>,
+    cams: Query<&GlobalTransform, With<FollowCam>>,
 ) {
     let Ok((pl, ptf)) = players.single() else {
         return;
     };
     ensure_loaded(&mut audio, &mut pcm, pl.female);
+    let cam_tf = cams.single().ok();
+    // Drain world combat/prop sound events (grenade blasts, crate smashes, bonus crystals).
+    for ev in queue.0.drain(..) {
+        let a = &mut *audio;
+        match ev {
+            SoundEvent::GrenadeBlast { kind, pos } => {
+                use re6_archive::equipment::UtilityKind;
+                let dist = ptf.translation.distance(pos);
+                let vol = 0.92 * distance_atten(dist, 3400.0).max(0.28);
+                let pan = world_pan(cam_tf, ptf.translation, pos);
+                let pool = match kind {
+                    UtilityKind::FlashGrenade => &a.blast_flash,
+                    UtilityKind::IncendiaryGrenade => &a.blast_fire,
+                    UtilityKind::RemoteBomb => &a.blast_remote,
+                    _ => if !a.blast_remote.is_empty() { &a.blast_remote } else { &a.blast_hand },
+                };
+                if let Some(h) = pick_from(&mut a.rng, pool) {
+                    spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
+                }
+            }
+            SoundEvent::WoodBoxSmash { pos } => {
+                let dist = ptf.translation.distance(pos);
+                let vol = 0.78 * distance_atten(dist, 1800.0).max(0.25);
+                let pan = world_pan(cam_tf, ptf.translation, pos);
+                if let Some(h) = pick_from(&mut a.rng, &a.wood_box_smash) {
+                    spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
+                }
+            }
+            SoundEvent::CrystalPickup => {
+                if let Some(h) = pick_from(&mut a.rng, &a.crystal_pickup) {
+                    spawn_se(&mut commands, h, 0.72);
+                }
+            }
+        }
+    }
     let dt = time.delta_secs();
     audio.player_cd = (audio.player_cd - dt).max(0.0);
     audio.voice_cd = (audio.voice_cd - dt).max(0.0);
+    audio.exhaust_breath_cd = (audio.exhaust_breath_cd - dt).max(0.0);
+
+    // Subtle exhausted / critical-HP panting breath (pairs with Pass 47 breathing posture).
+    if !pl.dead
+        && pl.body_action.is_none()
+        && !pl.aim_held
+        && matches!(pl.gait, Gait::Idle | Gait::Walk)
+        && (pl.status_2a08 & STATUS_EXHAUSTED != 0 || pl.hp <= 30)
+        && audio.exhaust_breath_cd <= 0.0
+        && audio.voice_cd <= 0.0
+    {
+        let a = &mut *audio;
+        if let Some(h) = pick_from(&mut a.rng, &a.voice_effort) {
+            spawn_se(&mut commands, h, 0.24);
+        }
+        a.exhaust_breath_cd = 3.4;
+    }
 
     // 1. Player death / downed / damage vocals + body impact.
     let dead = pl.hp <= 0 && pl.bleedout_seconds <= 0.0;
@@ -416,6 +642,19 @@ fn tick_player_audio(
                     }
                     a.voice_cd = 1.0;
                 }
+            } else if act == ActionId(581) && matches!(src, (BankSet::A, 10 | 14)) {
+                // Pass 46 `buttobi` ground-impact slam (`0x60a`/`0x60e`): heavy body thud.
+                if let Some(h) = pick_from(&mut a.rng, &a.body_heavy) {
+                    spawn_se(&mut commands, h, 0.78);
+                }
+                if let Some(h) = pick_from(&mut a.rng, &a.foot_scuff) {
+                    spawn_se(&mut commands, h, 0.42);
+                }
+            } else if act == ActionId(688) && matches!(src, (BankSet::A, 136 | 138)) {
+                // Dying crawl entry/loop (`0x688`/`0x68a`): subtle cloth/floor scuff.
+                if let Some(h) = pick_from(&mut a.rng, &a.cloth_light) {
+                    spawn_se(&mut commands, h, 0.34);
+                }
             } else if is_getting_over_action(act)
                 || matches!(act, TRAVERSE_CLIMB | TRAVERSE_SPRINT_CLIMB)
             {
@@ -481,20 +720,24 @@ fn tick_enemy_audio(
     mut commands: Commands,
     time: Res<Time>,
     mut pcm: ResMut<Assets<gunfire::Pcm>>,
+    mut panned: ResMut<Assets<PannedPcm>>,
     mut audio: ResMut<CharacterAudio>,
     players: Query<(&Player, &Transform)>,
+    cams: Query<&GlobalTransform, With<FollowCam>>,
     enemies: Query<(Entity, &Enemy, &Transform)>,
 ) {
     let Ok((pl, ptf)) = players.single() else {
         return;
     };
     ensure_loaded(&mut audio, &mut pcm, pl.female);
+    let cam_tf = cams.single().ok();
     let dt = time.delta_secs();
     audio.global_enemy_vocal_cd = (audio.global_enemy_vocal_cd - dt).max(0.0);
 
     let a = &mut *audio;
     for (ent, enemy, etf) in &enemies {
         let dist = ptf.translation.distance(etf.translation);
+        let pan = world_pan(cam_tf, ptf.translation, etf.translation);
         let prev = a.enemy_prev_action.insert(ent, enemy.action);
         let mut cd = (*a.enemy_vocal_cd.get(&ent).unwrap_or(&0.0) - dt).max(0.0);
 
@@ -502,7 +745,7 @@ fn tick_enemy_audio(
         if enemy.action == EnemyAction::Death && prev != Some(EnemyAction::Death) {
             let vol = 0.78 * distance_atten(dist, 2200.0);
             if let Some(h) = pick_from(&mut a.rng, &a.enemy_death) {
-                spawn_se(&mut commands, h, vol);
+                spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
             }
             a.enemy_vocal_cd.insert(ent, cd);
             continue;
@@ -519,21 +762,63 @@ fn tick_enemy_audio(
         {
             let vol = 0.72 * distance_atten(dist, 1600.0);
             if let Some(h) = pick_from(&mut a.rng, &a.enemy_attack) {
-                spawn_se(&mut commands, h, vol);
+                spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
             }
             if let Some(h) = pick_from(&mut a.rng, &a.enemy_swing) {
-                spawn_se(&mut commands, h, 0.45 * distance_atten(dist, 1200.0));
+                spawn_se_panned(&mut commands, &pcm, &mut panned, h, 0.45 * distance_atten(dist, 1200.0), pan);
             }
             cd = 2.2;
             a.global_enemy_vocal_cd = a.global_enemy_vocal_cd.max(0.40);
         }
 
-        // 2b. Enemy firearm gunshot SE on each fired round during RangedFire.
+        // 2b. Native per-weapon enemy firearm gunshot SE on each fired round (`RangedFire`/`RunFire`).
         let prev_shots = a.enemy_prev_shots.insert(ent, enemy.shot_count);
-        if prev_shots.is_some_and(|p| p != enemy.shot_count) && dist < 2400.0 {
-            let vol = 0.62 * distance_atten(dist, 2400.0);
-            if let Some(h) = pick_from(&mut a.rng, &a.enemy_gunshot) {
-                spawn_se(&mut commands, h, vol);
+        if prev_shots.is_some_and(|p| p != enemy.shot_count) && dist < 2600.0 {
+            let vol = (if enemy._weapon_id == 0x70154 { 0.90 } else { 0.70 })
+                * distance_atten(dist, 2600.0);
+            let pool = match enemy._weapon_id {
+                0x70150 if !a.enemy_gun_smg.is_empty() => &a.enemy_gun_smg,
+                0x70151 if !a.enemy_gun_sniper.is_empty() => &a.enemy_gun_sniper,
+                0x70152 if !a.enemy_gun_ar.is_empty() => &a.enemy_gun_ar,
+                0x70154 if !a.enemy_gun_rpg.is_empty() => &a.enemy_gun_rpg,
+                _ => &a.enemy_gunshot,
+            };
+            if let Some(h) = pick_from(&mut a.rng, pool) {
+                spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
+            }
+        }
+
+        // 2c. Enemy reload Foley, combat roll/landing thud, spot-player alert, & elemental distress.
+        if prev != Some(enemy.action) && dist < 1600.0 {
+            match enemy.action {
+                EnemyAction::RangedReload => {
+                    if let Some(h) = pick_from(&mut a.rng, &a.enemy_gun_reload) {
+                        spawn_se_panned(&mut commands, &pcm, &mut panned, h, 0.50 * distance_atten(dist, 1200.0), pan);
+                    }
+                }
+                EnemyAction::RollF | EnemyAction::RollL | EnemyAction::RollR | EnemyAction::JumpLand => {
+                    if let Some(h) = pick_from(&mut a.rng, &a.enemy_roll) {
+                        spawn_se_panned(&mut commands, &pcm, &mut panned, h, 0.52 * distance_atten(dist, 1200.0), pan);
+                    }
+                }
+                EnemyAction::LadderStart | EnemyAction::LadderClimb => {
+                    let pool = if !a.steps_metal.is_empty() { &a.steps_metal } else { &a.steps_concrete };
+                    if let Some(h) = pick_from(&mut a.rng, pool) {
+                        spawn_se_panned(&mut commands, &pcm, &mut panned, h, 0.34 * distance_atten(dist, 1100.0), pan);
+                    }
+                }
+                EnemyAction::Find if a.global_enemy_vocal_cd <= 0.0 => {
+                    if let Some(h) = pick_from(&mut a.rng, &a.enemy_alert) {
+                        spawn_se_panned(&mut commands, &pcm, &mut panned, h, 0.62 * distance_atten(dist, 1600.0), pan);
+                        a.global_enemy_vocal_cd = 0.85;
+                    }
+                }
+                EnemyAction::DmgFlash | EnemyAction::DmgFire => {
+                    if let Some(h) = pick_from(&mut a.rng, &a.enemy_pain_elem) {
+                        spawn_se_panned(&mut commands, &pcm, &mut panned, h, 0.72 * distance_atten(dist, 1800.0), pan);
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -546,29 +831,51 @@ fn tick_enemy_audio(
             let is_taunt = enemy.action == EnemyAction::Taunt;
             let vol = (if is_taunt { 0.65 } else { 0.46 }) * distance_atten(dist, 1600.0);
             if let Some(h) = pick_from(&mut a.rng, &a.enemy_ambient) {
-                spawn_se(&mut commands, h, vol);
+                spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
             }
             cd = if is_taunt { 3.2 } else { 5.5 };
             a.global_enemy_vocal_cd = 1.9;
         }
         a.enemy_vocal_cd.insert(ent, cd);
 
-        // 4. Nearby enemy footsteps (within 900 cm while walking/chasing).
-        if enemy.action == EnemyAction::Walk && dist < 900.0 {
-            let phase = (enemy.anim_t * 1.15).fract();
+        // 4. Nearby enemy footsteps (Walk, Run, & RunFire within 1050 cm, surface-banded & panned).
+        if matches!(enemy.action, EnemyAction::Walk | EnemyAction::Run | EnemyAction::RunFire)
+            && dist < 1050.0
+        {
+            let is_run = matches!(enemy.action, EnemyAction::Run | EnemyAction::RunFire);
+            let phase = (enemy.anim_t * if is_run { 1.45 } else { 1.15 }).fract();
             let prev_p = *a.enemy_step_phase.get(&ent).unwrap_or(&phase);
             if phase_crossed(prev_p, phase, 0.20) || phase_crossed(prev_p, phase, 0.70) {
-                let vol = 0.26 * distance_atten(dist, 900.0);
-                let pool = if etf.translation.y < 40.0 && !a.steps_gravel.is_empty() {
+                let vol = (if is_run { 0.38 } else { 0.26 }) * distance_atten(dist, 1050.0);
+                let y = etf.translation.y;
+                let pool = if y > 260.0 && !a.steps_metal.is_empty() {
+                    &a.steps_metal
+                } else if y < 40.0 && !a.steps_gravel.is_empty() {
                     &a.steps_gravel
                 } else {
                     &a.steps_concrete
                 };
                 if let Some(h) = pick_from(&mut a.rng, pool) {
-                    spawn_se(&mut commands, h, vol);
+                    spawn_se_panned(&mut commands, &pcm, &mut panned, h, vol, pan);
                 }
             }
             a.enemy_step_phase.insert(ent, phase);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stereo_pan_gains_are_symmetric_and_equal_power() {
+        let (lc, rc) = stereo_pan_gains(0.0);
+        assert!((lc - 1.0).abs() < 1e-4 && (rc - 1.0).abs() < 1e-4);
+        let (ll, rl) = stereo_pan_gains(-0.8);
+        let (lr, rr) = stereo_pan_gains(0.8);
+        assert!(ll > rl && rr > lr);
+        assert!((ll - rr).abs() < 1e-4 && (rl - lr).abs() < 1e-4);
+        assert!((ll * ll + rl * rl - 2.0).abs() < 1e-3, "equal-power stereo pan must preserve energy");
     }
 }

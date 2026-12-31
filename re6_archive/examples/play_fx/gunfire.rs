@@ -365,7 +365,7 @@ fn fire_fx(
     mut cams: Query<(&GlobalTransform, &mut FollowCam), Without<Player>>,
     mut enemies: Query<(Entity, &mut Transform, &mut Enemy), Without<Player>>,
     mut boxes: Query<(Entity, &Transform, &mut BreakableBox), (Without<Player>, Without<Enemy>)>,
-    mut round: Option<ResMut<Round>>,
+    (mut round, mut sound_q): (Option<ResMut<Round>>, ResMut<audio::SoundEventQueue>),
     col: Res<Collision>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -680,6 +680,7 @@ fn fire_fx(
                 age: 0.0, life: 0.35, size: (22.0, 22.0), grow: 2.5, rise: 14.0, axis: None,
                 color: LinearRgba::new(0.68, 0.52, 0.32, 0.85),
             });
+            sound_q.0.push(audio::SoundEvent::WoodBoxSmash { pos: bpos });
             commands.entity(be).despawn();
             info!("gunfire smashed wood box -> dropped {drop_name}");
         } else if let Some((t, n, _)) = stage_hit {
@@ -702,6 +703,10 @@ fn fire_fx(
         sprite(&mut commands, &fx, &mut materials, blast_pos + Vec3::Y * 25.0, cell(0, 2, 1, 1), true, Sprite3d {
             age: 0.0, life: 0.22, size: (110.0, 110.0), grow: 2.2, rise: 30.0, axis: None,
             color: LinearRgba::rgb(3.5, 1.4, 0.35),
+        });
+        sound_q.0.push(audio::SoundEvent::GrenadeBlast {
+            kind: re6_archive::equipment::UtilityKind::HandGrenade,
+            pos: blast_pos,
         });
         commands.spawn((
             PointLight { color: Color::srgb(1.0, 0.55, 0.15), intensity: 1.4e7, range: 1200.0, shadows_enabled: false, ..default() },
@@ -726,7 +731,7 @@ fn fire_fx(
         let headshot = zone == HitZone::Head;
         let legshot = zone == HitZone::Legs;
         let poise_dmg = if legshot { dmg * 1.5 } else { dmg };
-        let (dead, score, bonus_type, hp, max_hp) = match enemies.get_mut(e) {
+        let (dead, score, bonus_type, hp, max_hp, was_guarded) = match enemies.get_mut(e) {
             Ok((_, mut tf, mut enemy)) => {
                 let pose: Vec<Transform> = enemy
                     .joints
@@ -795,27 +800,41 @@ fn fire_fx(
                     enemy.hit_flinch = 1.0;
                     enemy.hit_flinch_dir = Vec2::new(local.x, local.z).normalize_or(Vec2::new(0.0, -1.0));
                 }
-                (dead, enemy.base_score, enemy.bonus_type, enemy.health, enemy.max_health)
+                (dead, enemy.base_score, enemy.bonus_type, enemy.health, enemy.max_health, guarded)
             }
-            Err(_) => (false, 0, 0, 0.0, 0.0),
+            Err(_) => (false, 0, 0, 0.0, 0.0, false),
         };
         let puff = cell((fx.rand() * 8.0) as u32 % 8, 4 + (fx.rand() * 4.0) as u32 % 4, 1, 1);
         let blood_sz = if headshot || dead { 18.0 } else { 12.0 };
         sprite(&mut commands, &fx, &mut materials, hit, puff, false, Sprite3d {
-            age: 0.0, life: 0.35, size: (blood_sz, blood_sz), grow: 2.6, rise: 8.0, axis: None,
-            color: if dead || headshot { LinearRgba::new(0.65, 0.02, 0.02, 0.92) } else { LinearRgba::new(0.45, 0.03, 0.03, 0.65) },
+            age: 0.0, life: if was_guarded { 0.14 } else { 0.35 },
+            size: if was_guarded { (24.0, 24.0) } else { (blood_sz, blood_sz) },
+            grow: if was_guarded { 1.4 } else { 2.6 }, rise: 8.0, axis: None,
+            color: if was_guarded {
+                LinearRgba::rgb(2.6, 2.1, 1.4)
+            } else if dead || headshot {
+                LinearRgba::new(0.65, 0.02, 0.02, 0.92)
+            } else {
+                LinearRgba::new(0.45, 0.03, 0.03, 0.65)
+            },
         });
         let vol = (900.0 / dist.max(150.0)).clamp(0.25, 1.0);
         if !played_hit_se {
             let r = fx.rand();
-            let bank = if (headshot || dead) && !fx.head_hit.is_empty() { &fx.head_hit } else { &fx.flesh_hit };
+            let bank = if was_guarded && !fx.ricochet.is_empty() {
+                &fx.ricochet
+            } else if (headshot || dead) && !fx.head_hit.is_empty() {
+                &fx.head_hit
+            } else {
+                &fx.flesh_hit
+            };
             if !bank.is_empty() {
                 let i = (r * bank.len() as f32) as usize % bank.len();
                 commands.spawn((AudioPlayer::<Pcm>(bank[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol * 0.9))));
                 played_hit_se = true;
             }
         }
-        if !played_pain_se && (dead || headshot || force_blow) && !fx.enemy_pain.is_empty() {
+        if !was_guarded && !played_pain_se && (dead || headshot || force_blow) && !fx.enemy_pain.is_empty() {
             let i = (fx.rand() * fx.enemy_pain.len() as f32) as usize % fx.enemy_pain.len();
             commands.spawn((AudioPlayer::<Pcm>(fx.enemy_pain[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol * 0.75))));
             played_pain_se = true;

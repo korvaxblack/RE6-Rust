@@ -17155,6 +17155,10 @@ fn enemy_chase(
             }
         }
         let ring_repulsion = ring_repulsion.clamp(-1.0, 1.0);
+        // Out-of-FOV flank ambush: true when this enemy is behind the player's facing cone.
+        let p_fwd = Vec2::new(pl.yaw.sin(), pl.yaw.cos());
+        let to_e = Vec2::new(tf.translation.x - player.translation.x, tf.translation.z - player.translation.z).normalize_or_zero();
+        enemy.ai.behind_player = p_fwd.dot(to_e) < -0.15;
         let player_vulnerable = pl.hp <= 1
             || reload_upper(pl)
             || pl.upper.as_ref().is_some_and(|u| u.src == (BankSet::A, UTILITY_UPPER_CLIP));
@@ -17498,6 +17502,7 @@ fn animate_enemies(
     collision: Res<Collision>,
     anims: Res<EnemyAnims>,
     mut rights: ResMut<EnemyAttackRights>,
+    mut sound_q: ResMut<audio::SoundEventQueue>,
     mut round: Option<ResMut<Round>>,
     table: Res<ActionTable>,
     mut requests: EventWriter<ActionRequest>,
@@ -18419,6 +18424,12 @@ fn animate_enemies(
                     enemy.set_action(EnemyAction::Idle, 0.18, &pose);
                 }
             }
+            EnemyAction::RangedReload => {
+                if enemy.anim_t >= end {
+                    enemy.attack_cd = 0.45;
+                    enemy.set_action(EnemyAction::Idle, 0.16, &pose);
+                }
+            }
             EnemyAction::StepL
             | EnemyAction::StepR
             | EnemyAction::RollF
@@ -18426,7 +18437,6 @@ fn animate_enemies(
             | EnemyAction::RollR
             | EnemyAction::TurnR
             | EnemyAction::TurnL
-            | EnemyAction::RangedReload
             | EnemyAction::Find
             | EnemyAction::DmgHead
             | EnemyAction::DmgHeadBack
@@ -18475,6 +18485,7 @@ fn animate_enemies(
                     2 => "hand_grenade",
                     _ => "flash_grenade",
                 };
+                sound_q.0.push(audio::SoundEvent::WoodBoxSmash { pos: btf.translation });
                 commands.spawn((
                     Transform::from_translation(btf.translation + Vec3::Y * 25.0),
                     Visibility::default(),
@@ -18532,6 +18543,7 @@ fn tick_thrown_utilities(
     collision: Res<Collision>,
     mut hud: ResMut<hud::NativeHudState>,
     mut rights: ResMut<EnemyAttackRights>,
+    mut sound_q: ResMut<audio::SoundEventQueue>,
     mut round: Option<ResMut<Round>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -18600,6 +18612,7 @@ fn tick_thrown_utilities(
                 UtilityKind::RemoteBomb => (520.0, 520.0, Color::srgb(1.0, 0.55, 0.18), false),
                 UtilityKind::FirstAidSpray => (0.0, 0.0, Color::WHITE, false),
             };
+            sound_q.0.push(audio::SoundEvent::GrenadeBlast { kind: u.kind, pos });
             commands.spawn((
                 UtilityFlash { remaining: 0.28, duration: 0.28, peak: 45_000_000.0 },
                 PointLight {
@@ -18617,6 +18630,11 @@ fn tick_thrown_utilities(
                     continue;
                 }
                 let dist = etf.translation.distance(pos);
+                // Acoustic blast alert: distant squads within 2400 cm hear the detonation and converge.
+                if dist <= 2400.0 {
+                    enemy.ai.alert();
+                    enemy.ai.repath_cd = enemy.ai.repath_cd.min(0.15);
+                }
                 if dist <= radius {
                     hits += 1;
                     let falloff = (1.0 - (dist / radius) * 0.5).clamp(0.4, 1.0);
@@ -18776,6 +18794,7 @@ fn collect_pickups(
     mut player: Query<(&Transform, &mut Player), With<Player>>,
     pickups: Query<(Entity, &Transform, &Pickup)>,
     mut hud: Option<ResMut<hud::NativeHudState>>,
+    mut sound_q: ResMut<audio::SoundEventQueue>,
     round: Option<ResMut<Round>>,
 ) {
     let (Some(mut round), Ok((ptf, mut pl))) = (round, player.single_mut()) else { return };
@@ -18785,15 +18804,11 @@ fn collect_pickups(
         match pickup.kind {
             MercenariesPickupKind::TimeBonus => {
                 round.0.add_time(pickup.seconds);
-                if let Some(h) = hud.as_deref_mut() {
-                    h.pending_se = Some(hud::UiSeKind::Heal);
-                }
+                sound_q.0.push(audio::SoundEvent::CrystalPickup);
             }
             MercenariesPickupKind::ComboBonus => {
                 round.0.apply_combo_bonus();
-                if let Some(h) = hud.as_deref_mut() {
-                    h.pending_se = Some(hud::UiSeKind::Heal);
-                }
+                sound_q.0.push(audio::SoundEvent::CrystalPickup);
             }
             MercenariesPickupKind::Item => {
                 use re6_archive::equipment::UtilityKind;
