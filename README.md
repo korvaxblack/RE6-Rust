@@ -17,10 +17,20 @@ Clean-room Rust/Bevy engine reimplementation, MT Framework file-format parsers, 
 | `tools/python/` | Asset unpack/index helpers (`unpack_arc.py`, `build_index.py`). |
 | `tools/shader/` | MT Framework shader inspection utilities. |
 
-## Quick Start
+## Quick Start (Get Playable in 1 Command)
 
-1. Place this repository inside your Resident Evil 6 install directory (so `../nativePC/` is adjacent) or unpack the needed `.arc` files into `extracted_assets/` (gitignored).
-2. Run unit tests (tests requiring local game assets skip automatically when `extracted_assets/` is absent):
+1. Unpack the required `.arc` archives from your own legally owned Resident Evil 6 (PC) install into `extracted_assets/` (gitignored, stdlib-only Python 3):
+   ```bash
+   # If this repo sits inside your Resident Evil 6 install folder (default: ../nativePC/arc/DX9):
+   python3 scripts/setup_assets.py
+
+   # Or point at your Steam install directory:
+   python3 scripts/setup_assets.py --game-dir "/path/to/Resident Evil 6"
+
+   # Optional: unpack all stages (s1200, s1201, s1202, s0101):
+   python3 scripts/setup_assets.py --profile full
+   ```
+2. Run unit tests (tests requiring local game assets skip automatically if `extracted_assets/` is absent):
    ```bash
    cd re6_archive
    cargo test --lib
@@ -30,3 +40,5 @@ Clean-room Rust/Bevy engine reimplementation, MT Framework file-format parsers, 
    ```bash
    cargo run --release --example play -- s1200
    ```
+
+> **For contributors & AI agents:** Read `docs/PROJECT_MAP.md` and `docs/AGENT_HANDOFF.md` first. Whenever you add a new stage, character, enemy, or `.arc` dependency, keep `scripts/setup_assets.py` updated so everyone can reproduce the latest playable state in one command.
