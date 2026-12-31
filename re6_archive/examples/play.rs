@@ -3525,8 +3525,10 @@ fn main() {
             )
                 .chain(),
             tick_thrown_utilities.after(animate_enemies),
+            tick_enemy_rockets.after(animate_enemies),
+            draw_enemy_combat_vfx.after(tick_enemy_rockets),
             game_over_ui.after(animate_enemies),
-            combat_feedback_ui.after(animate_enemies),
+            combat_feedback_ui.after(tick_enemy_rockets),
             mercenaries_results_ui.after(animate_enemies),
             debug_draw,
             auto_shot,
@@ -5324,6 +5326,8 @@ struct HudHitmarker;
 struct HudHitmarkerTick;
 #[derive(Component)]
 struct HudDamageFlash;
+#[derive(Component)]
+struct HudDamageDir(u8);
 #[derive(Component)]
 struct HudCombatPrompt;
 #[derive(Component)]
@@ -8081,6 +8085,33 @@ fn setup(
         BackgroundColor(Color::srgba(0.75, 0.04, 0.04, 0.0)),
     ));
 
+    // Directional incoming-damage bars around center reticle (0=Top, 1=Right, 2=Bottom, 3=Left).
+    for (quad, ml, mt, w, h) in [
+        (0u8, -18.0, -52.0, 36.0, 5.0),
+        (1u8, 47.0, -18.0, 5.0, 36.0),
+        (2u8, -18.0, 47.0, 36.0, 5.0),
+        (3u8, -52.0, -18.0, 5.0, 36.0),
+    ] {
+        commands.spawn((
+            HudDamageDir(quad),
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(50.0),
+                top: Val::Percent(50.0),
+                margin: UiRect {
+                    left: Val::Px(ml),
+                    top: Val::Px(mt),
+                    ..default()
+                },
+                width: Val::Px(w),
+                height: Val::Px(h),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 0.16, 0.12, 0.0)),
+        ));
+    }
+
     // Native RE6 Mercenaries End-of-Round Results Overlay (`FUN_0055afd0` rank + stats + replay).
     commands
         .spawn((
@@ -8265,13 +8296,16 @@ fn weapon_hud(
     }
 }
 
-/// Ticks crosshair hitmarker and screen-edge crimson damage flash feedback.
+/// Ticks crosshair hitmarker, screen-edge crimson damage flash, and directional hit bars.
 fn combat_feedback_ui(
     time: Res<Time>,
     mut feedback: ResMut<gunfire::CombatFeedback>,
-    mut hitmarker: Query<&mut Visibility, (With<HudHitmarker>, Without<HudDamageFlash>)>,
-    mut hm_ticks: Query<&mut BackgroundColor, (With<HudHitmarkerTick>, Without<HudDamageFlash>)>,
-    mut dmg_flash: Query<(&mut Visibility, &mut BorderColor, &mut BackgroundColor), (With<HudDamageFlash>, Without<HudHitmarker>, Without<HudHitmarkerTick>)>,
+    players: Query<&Transform, With<Player>>,
+    cams: Query<&GlobalTransform, With<FollowCam>>,
+    mut hitmarker: Query<&mut Visibility, (With<HudHitmarker>, Without<HudDamageFlash>, Without<HudDamageDir>)>,
+    mut hm_ticks: Query<&mut BackgroundColor, (With<HudHitmarkerTick>, Without<HudDamageFlash>, Without<HudDamageDir>)>,
+    mut dmg_flash: Query<(&mut Visibility, &mut BorderColor, &mut BackgroundColor), (With<HudDamageFlash>, Without<HudHitmarker>, Without<HudHitmarkerTick>, Without<HudDamageDir>)>,
+    mut dmg_dirs: Query<(&HudDamageDir, &mut Visibility, &mut BackgroundColor), (Without<HudHitmarker>, Without<HudHitmarkerTick>, Without<HudDamageFlash>)>,
 ) {
     let dt = time.delta_secs();
     if feedback.hitmarker_timer > 0.0 {
@@ -8279,6 +8313,9 @@ fn combat_feedback_ui(
     }
     if feedback.damage_flash_timer > 0.0 {
         feedback.damage_flash_timer = (feedback.damage_flash_timer - dt).max(0.0);
+    }
+    if feedback.damage_dir_timer > 0.0 {
+        feedback.damage_dir_timer = (feedback.damage_dir_timer - dt).max(0.0);
     }
     if let Ok(mut vis) = hitmarker.single_mut() {
         if feedback.hitmarker_timer > 0.0 {
@@ -8298,6 +8335,31 @@ fn combat_feedback_ui(
             let k = (feedback.damage_flash_timer / gunfire::CombatFeedback::DAMAGE_FLASH_DUR).clamp(0.0, 1.0);
             border.0 = Color::srgba(0.95, 0.08, 0.08, 0.65 * k);
             bg.0 = Color::srgba(0.75, 0.03, 0.03, 0.14 * k);
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+    let active_quad = if feedback.damage_dir_timer > 0.0 {
+        if let (Some(src), Ok(ptf), Ok(cam_tf)) = (feedback.damage_source_pos, players.single(), cams.single()) {
+            let cf = cam_tf.forward();
+            let cr = cam_tf.right();
+            Some(gunfire::damage_quadrant(
+                Vec2::new(cf.x, cf.z),
+                Vec2::new(cr.x, cr.z),
+                ptf.translation,
+                src,
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let dir_a = (feedback.damage_dir_timer / gunfire::CombatFeedback::DAMAGE_DIR_DUR).clamp(0.0, 1.0);
+    for (dir_tag, mut vis, mut bg) in &mut dmg_dirs {
+        if active_quad == Some(dir_tag.0) {
+            *vis = Visibility::Inherited;
+            bg.0 = Color::srgba(1.0, 0.18, 0.14, 0.92 * dir_a);
         } else {
             *vis = Visibility::Hidden;
         }
@@ -18529,7 +18591,7 @@ fn animate_enemies(
                                             EnemyArchetype::Brawler => 16,
                                         };
                                         pl.hp = (pl.hp - dmg).max(1);
-                                        feedback.trigger_damage();
+                                        feedback.trigger_damage_from(tf.translation);
                                         pl.invuln_timer = if pl.hp <= 1 { 1.4 } else { 1.05 };
                                         pl.hp_regen_delay = 5.0;
                                         pl.hp_regen_accum = 0.0;
@@ -18682,17 +18744,54 @@ fn animate_enemies(
                     if let Some(pp) = player_pos {
                         let origin = [tf.translation.x, tf.translation.y + 135.0, tf.translation.z];
                         let target = [pp.x, pp.y + 125.0, pp.z];
-                        let dist = (pp - tf.translation).length();
-                        let los_clear = dist <= 1600.0
-                            && collision.0.wall_masked(origin, target, BULLET_FILTER).is_none();
-                        if los_clear {
-                            if let Ok((actor, ptf, mut pl, mut manager)) = players.single_mut() {
-                                // Sprinting, sliding, or actively evading dodges J'avo gunfire.
-                                let dodging = pl.gait == Gait::Sprint || pl.body_action.is_some();
-                                if !pl.dead && pl.invuln_timer <= 0.0 && pl.hp > 1 && !dodging {
-                                    let before = pl.hp;
-                                    pl.hp = (pl.hp - dmg_per_hit).max(1);
-                                    feedback.trigger_damage();
+                        if enemy._weapon_id == 0x70154 {
+                            // RPG J'avo (`0x70154`): launch a real dodgeable 3D flying rocket!
+                            let aim_pt = Vec3::new(pp.x, pp.y + 115.0, pp.z);
+                            let dir = (aim_pt - muzzle_pos).normalize_or(gun_fwd);
+                            commands.spawn((
+                                EnemyRocket {
+                                    vel: dir * 1650.0,
+                                    age: 0.0,
+                                    tail: muzzle_pos,
+                                },
+                                PointLight {
+                                    color: Color::srgb(1.0, 0.55, 0.15),
+                                    intensity: 1_800_000.0,
+                                    range: 650.0,
+                                    shadows_enabled: false,
+                                    ..default()
+                                },
+                                Transform::from_translation(muzzle_pos),
+                            ));
+                        } else {
+                            let dist = (pp - tf.translation).length();
+                            let wall_hit = collision.0.ray_flags_masked(origin, target, BULLET_FILTER);
+                            let los_clear = dist <= 1600.0 && wall_hit.is_none();
+                            let tracer_end = if let Some((t, _, _)) = wall_hit {
+                                Vec3::from_array(origin).lerp(Vec3::from_array(target), t)
+                            } else {
+                                Vec3::from_array(target)
+                            };
+                            let (t_dur, t_col) = if enemy._weapon_id == 0x70151 {
+                                (0.14, Color::srgb(1.0, 0.32, 0.25))
+                            } else {
+                                (0.09, Color::srgb(1.0, 0.82, 0.38))
+                            };
+                            commands.spawn(EnemyTracer {
+                                start: muzzle_pos,
+                                end: tracer_end,
+                                remaining: t_dur,
+                                duration: t_dur,
+                                color: t_col,
+                            });
+                            if los_clear {
+                                if let Ok((actor, ptf, mut pl, mut manager)) = players.single_mut() {
+                                    // Sprinting, sliding, or actively evading dodges J'avo gunfire.
+                                    let dodging = pl.gait == Gait::Sprint || pl.body_action.is_some();
+                                    if !pl.dead && pl.invuln_timer <= 0.0 && pl.hp > 1 && !dodging {
+                                        let before = pl.hp;
+                                        pl.hp = (pl.hp - dmg_per_hit).max(1);
+                                        feedback.trigger_damage_from(tf.translation);
                                     pl.invuln_timer = if pl.hp <= 1 { 1.4 } else { 0.85 };
                                     pl.hp_regen_delay = 5.0;
                                     pl.hp_regen_accum = 0.0;
@@ -18753,6 +18852,7 @@ fn animate_enemies(
                                         pl.hit_flinch_dir = Vec2::new(local.x, local.z).normalize_or(Vec2::new(0.0, -1.0));
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -18978,6 +19078,214 @@ struct UtilityFlash {
     remaining: f32,
     duration: f32,
     peak: f32,
+}
+
+/// Live flying 3D RPG rocket fired by `uWp1204` (`0x70154`) J'avo.
+#[derive(Component)]
+struct EnemyRocket {
+    vel: Vec3,
+    age: f32,
+    tail: Vec3,
+}
+
+/// Brief glowing 3D bullet tracer streak from enemy SMG/AR/Sniper fire.
+#[derive(Component)]
+struct EnemyTracer {
+    start: Vec3,
+    end: Vec3,
+    remaining: f32,
+    duration: f32,
+    color: Color,
+}
+
+/// Simulates flying `uWp1204` RPG rockets with collision impact, explosive AoE blast,
+/// `ActionId(581)` `buttobi` player knockback, crate smashing, and J'avo friendly-fire knockdowns.
+fn tick_enemy_rockets(
+    mut commands: Commands,
+    time: Res<Time>,
+    collision: Res<Collision>,
+    table: Res<ActionTable>,
+    mut requests: EventWriter<ActionRequest>,
+    (mut rights, mut sound_q, mut feedback): (
+        ResMut<EnemyAttackRights>,
+        ResMut<audio::SoundEventQueue>,
+        ResMut<gunfire::CombatFeedback>,
+    ),
+    mut players: Query<(Entity, &Transform, &mut Player, &mut PlayerAction), (Without<EnemyRocket>, Without<Enemy>, Without<BreakableBox>)>,
+    mut rockets: Query<(Entity, &mut Transform, &mut EnemyRocket), (Without<Enemy>, Without<BreakableBox>)>,
+    mut enemies: Query<(Entity, &Transform, &mut Enemy), (Without<EnemyRocket>, Without<BreakableBox>)>,
+    mut boxes: Query<(Entity, &Transform, &mut BreakableBox), (Without<EnemyRocket>, Without<Enemy>)>,
+) {
+    use re6_archive::equipment::UtilityKind;
+    let dt = time.delta_secs().min(0.05);
+    for (ent, mut tf, mut r) in &mut rockets {
+        r.age += dt;
+        let from = tf.translation;
+        let to = from + r.vel * dt;
+        r.tail = from.lerp(r.tail, (-dt * 24.0).exp());
+        let mut hit_pos = None;
+        if let Some((t, _, _)) = collision.0.ray_flags_masked(from.to_array(), to.to_array(), BULLET_FILTER) {
+            hit_pos = Some(from.lerp(to, t));
+        } else if let Ok((_, ptf, pl, _)) = players.single() {
+            if !pl.dead {
+                let p_center = ptf.translation + Vec3::Y * 105.0;
+                if p_center.distance_squared(to) < 70.0 * 70.0 {
+                    hit_pos = Some(to);
+                }
+            }
+        }
+        if hit_pos.is_none() {
+            for (_, btf, _) in &boxes {
+                if (btf.translation + Vec3::Y * 45.0).distance_squared(to) < 75.0 * 75.0 {
+                    hit_pos = Some(to);
+                    break;
+                }
+            }
+        }
+        if hit_pos.is_none() && r.age >= 4.0 {
+            hit_pos = Some(to);
+        }
+        if let Some(pos) = hit_pos {
+            sound_q.0.push(audio::SoundEvent::GrenadeBlast {
+                kind: UtilityKind::HandGrenade,
+                pos,
+            });
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.52, 0.16),
+                    intensity: 45_000_000.0,
+                    range: 2000.0,
+                    shadows_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(pos + Vec3::Y * 35.0),
+                UtilityFlash {
+                    remaining: 0.24,
+                    duration: 0.24,
+                    peak: 45_000_000.0,
+                },
+            ));
+            // Smash nearby breakable crates.
+            for (bent, btf, mut bx) in &mut boxes {
+                if (btf.translation - pos).length_squared() <= 320.0 * 320.0 {
+                    bx.hp = 0.0;
+                    sound_q.0.push(audio::SoundEvent::WoodBoxSmash { pos: btf.translation });
+                    commands.entity(bent).despawn();
+                }
+            }
+            // Player blast damage + native `ActionId(581)` `buttobi` blown-back knockdown.
+            if let Ok((actor, ptf, mut pl, mut manager)) = players.single_mut() {
+                let dist = (ptf.translation + Vec3::Y * 90.0).distance(pos);
+                let dodging = pl.body_action.is_some();
+                if !pl.dead && pl.invuln_timer <= 0.0 && pl.hp > 1 && dist <= 240.0 && !dodging {
+                    let dmg = (32.0 * (1.0 - 0.35 * (dist / 240.0))).round() as i16;
+                    let before = pl.hp;
+                    pl.hp = (pl.hp - dmg).max(1);
+                    feedback.trigger_damage_from(pos);
+                    pl.invuln_timer = 1.4;
+                    pl.hp_regen_delay = 5.0;
+                    pl.hp_regen_accum = 0.0;
+                    rights.0.on_player_hit();
+                    let from_blast = (pos.x - ptf.translation.x).atan2(pos.z - ptf.translation.z);
+                    let rel = (from_blast - pl.yaw + std::f32::consts::PI)
+                        .rem_euclid(std::f32::consts::TAU)
+                        - std::f32::consts::PI;
+                    let variant = u8::from(rel.abs() > std::f32::consts::FRAC_PI_2);
+                    pl.turn_root_motion = false;
+                    pl.turn_root_motion_heading = None;
+                    pl.cam_refresh_target = None;
+                    clear_quick_shot_state(&mut pl);
+                    manager.reset();
+                    pl.body_action = None;
+                    pl.upper = None;
+                    if pl.hp <= 1 {
+                        pl.status_2a08 &= !(STATUS_CRITICAL | STATUS_NO_DAMAGE);
+                        pl.bleedout_seconds = 15.0;
+                        pl.action_state_4e68 = (pl.action_state_4e68 & !(ACTION_DEAD | ACTION_WEAPON_RAISED))
+                            | ACTION_LOW_POSTURE
+                            | ACTION_FSM_ON;
+                        requests.write(ActionRequest { actor, action: table.roles.dying, variant });
+                    } else if pl.action_state_4e68 & ACTION_LOW_POSTURE == 0 {
+                        pl.action_state_4e68 = (pl.action_state_4e68 & !ACTION_WEAPON_RAISED) | ACTION_FSM_ON;
+                        requests.write(ActionRequest { actor, action: ActionId(581), variant });
+                    }
+                    info!("RPG blast hit player at dist={dist:.0} cm: dmg {dmg} hp {before} -> {}", pl.hp);
+                }
+            }
+            // Friendly-fire collateral knockdown + acoustic alert on nearby J'avo.
+            for (_, etf, mut enemy) in &mut enemies {
+                if enemy.health <= 0.0 || enemy.action == EnemyAction::Death {
+                    continue;
+                }
+                let d = etf.translation.distance(pos);
+                if d <= 2400.0 {
+                    enemy.ai.alert();
+                }
+                if d <= 220.0 && !matches!(enemy.action, EnemyAction::Knockdown | EnemyAction::KnockdownBack) {
+                    enemy.health = (enemy.health - 180.0).max(1.0);
+                    enemy.set_action(EnemyAction::Knockdown, 0.08, &[]);
+                }
+            }
+            commands.entity(ent).despawn();
+        } else {
+            tf.translation = to;
+        }
+    }
+}
+
+/// Renders live 3D enemy combat VFX: Sniper J'avo crimson laser sights (`0x70151` in `RangedAim`),
+/// glowing bullet tracer streaks (`EnemyTracer`), and blazing RPG rocket trails (`EnemyRocket`).
+fn draw_enemy_combat_vfx(
+    mut commands: Commands,
+    time: Res<Time>,
+    collision: Res<Collision>,
+    mut gizmos: Gizmos,
+    players: Query<&Transform, With<Player>>,
+    enemies: Query<(&Transform, &Enemy)>,
+    rockets: Query<(&Transform, &EnemyRocket)>,
+    mut tracers: Query<(Entity, &mut EnemyTracer)>,
+) {
+    let dt = time.delta_secs();
+    // 1. Live Sniper J'avo crimson laser sight telegraph (`0x70151` during `RangedAim`).
+    if let Ok(ptf) = players.single() {
+        let target = ptf.translation + Vec3::Y * 125.0;
+        for (etf, enemy) in &enemies {
+            if enemy.health <= 0.0 || enemy._weapon_id != 0x70151 || enemy.action != EnemyAction::RangedAim {
+                continue;
+            }
+            let gun_fwd = etf.rotation * Vec3::Z;
+            let muzzle = etf.translation + Vec3::Y * 135.0 + gun_fwd * 55.0;
+            let end = match collision.0.ray_flags_masked(muzzle.to_array(), target.to_array(), BULLET_FILTER) {
+                Some((t, _, _)) => muzzle.lerp(target, t),
+                None => target,
+            };
+            // Pulse bright white-red in the final 10 frames before the Sniper pulls the trigger.
+            let urgent = enemy.anim_t >= 29.0;
+            let beam_col = if urgent {
+                Color::srgba(1.0, 0.45, 0.35, 0.95)
+            } else {
+                Color::srgba(1.0, 0.08, 0.06, 0.78)
+            };
+            gizmos.line(muzzle, end, beam_col);
+            gizmos.sphere(Isometry3d::from_translation(end), if urgent { 4.5 } else { 3.0 }, beam_col);
+        }
+    }
+    // 2. Active RPG rocket warhead + fiery exhaust trail.
+    for (rtf, r) in &rockets {
+        let pos = rtf.translation;
+        gizmos.line(r.tail, pos, Color::srgba(1.0, 0.62, 0.14, 0.95));
+        gizmos.sphere(Isometry3d::from_translation(pos), 8.0, Color::srgb(1.0, 0.85, 0.35));
+    }
+    // 3. Fading SMG / AR / Sniper bullet tracer streaks.
+    for (ent, mut tr) in &mut tracers {
+        tr.remaining -= dt;
+        if tr.remaining <= 0.0 {
+            commands.entity(ent).despawn();
+        } else {
+            let a = (tr.remaining / tr.duration.max(1e-3)).clamp(0.0, 1.0);
+            gizmos.line(tr.start, tr.end, tr.color.with_alpha(a));
+        }
+    }
 }
 
 /// Spawns and simulates thrown grenades/bombs (`hud.pending_throw`), applying real AoE damage,

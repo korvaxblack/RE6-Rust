@@ -81,6 +81,8 @@ pub struct CombatFeedback {
     pub hitmarker_timer: f32,
     pub hitmarker_color: Color,
     pub damage_flash_timer: f32,
+    pub damage_dir_timer: f32,
+    pub damage_source_pos: Option<Vec3>,
 }
 
 impl Default for CombatFeedback {
@@ -89,6 +91,8 @@ impl Default for CombatFeedback {
             hitmarker_timer: 0.0,
             hitmarker_color: Color::WHITE,
             damage_flash_timer: 0.0,
+            damage_dir_timer: 0.0,
+            damage_source_pos: None,
         }
     }
 }
@@ -96,6 +100,7 @@ impl Default for CombatFeedback {
 impl CombatFeedback {
     pub const HITMARKER_DUR: f32 = 0.16;
     pub const DAMAGE_FLASH_DUR: f32 = 0.38;
+    pub const DAMAGE_DIR_DUR: f32 = 0.55;
 
     pub fn trigger_hit(&mut self, critical: bool, guarded: bool) {
         self.hitmarker_timer = Self::HITMARKER_DUR;
@@ -108,8 +113,29 @@ impl CombatFeedback {
         };
     }
 
-    pub fn trigger_damage(&mut self) {
+    pub fn trigger_damage_from(&mut self, source_pos: Vec3) {
         self.damage_flash_timer = Self::DAMAGE_FLASH_DUR;
+        self.damage_dir_timer = Self::DAMAGE_DIR_DUR;
+        self.damage_source_pos = Some(source_pos);
+    }
+}
+
+/// Map an incoming world-space damage source into a screen-space quadrant relative to the camera:
+/// `0` = front/top, `1` = right, `2` = behind/bottom, `3` = left.
+pub fn damage_quadrant(cam_fwd_xz: Vec2, cam_right_xz: Vec2, player_pos: Vec3, source_pos: Vec3) -> u8 {
+    let to_src = Vec2::new(source_pos.x - player_pos.x, source_pos.z - player_pos.z);
+    if to_src.length_squared() < 1.0 {
+        return 0;
+    }
+    let dir = to_src.normalize();
+    let f = cam_fwd_xz.normalize_or(Vec2::NEG_Y).dot(dir);
+    let r = cam_right_xz.normalize_or(Vec2::X).dot(dir);
+    if f.abs() >= r.abs() {
+        if f >= 0.0 { 0 } else { 2 }
+    } else if r >= 0.0 {
+        1
+    } else {
+        3
     }
 }
 
@@ -1070,5 +1096,16 @@ mod sway_tests {
         assert_eq!(hydra.pellets, 7);
         assert_eq!(hydra.blow_damage, 170.0);
         assert!(weapon_spec(1080).splash_radius >= 300.0);
+    }
+
+    #[test]
+    fn damage_quadrant_maps_all_four_camera_directions() {
+        let fwd = Vec2::new(0.0, -1.0);
+        let right = Vec2::new(1.0, 0.0);
+        let p = Vec3::ZERO;
+        assert_eq!(damage_quadrant(fwd, right, p, Vec3::new(0.0, 0.0, -200.0)), 0, "front");
+        assert_eq!(damage_quadrant(fwd, right, p, Vec3::new(200.0, 0.0, 0.0)), 1, "right");
+        assert_eq!(damage_quadrant(fwd, right, p, Vec3::new(0.0, 0.0, 200.0)), 2, "behind");
+        assert_eq!(damage_quadrant(fwd, right, p, Vec3::new(-200.0, 0.0, 0.0)), 3, "left");
     }
 }
