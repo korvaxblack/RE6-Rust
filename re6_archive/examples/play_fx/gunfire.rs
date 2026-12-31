@@ -759,7 +759,7 @@ fn fire_fx(
                     enemy.hit_flinch_dir = Vec2::new(local.x, local.z).normalize_or(Vec2::new(0.0, -1.0));
                 } else if force_blow {
                     let _ = enemy.ai.on_hit(poise_dmg, headshot);
-                    enemy.set_action(EnemyAction::Knockdown, 0.08, &pose);
+                    enemy.set_action(if from_back { EnemyAction::KnockdownBack } else { EnemyAction::Knockdown }, 0.08, &pose);
                 } else if let Some(knockdown) = enemy.ai.on_hit(poise_dmg, headshot) {
                     // Native directional hit reactions (`BH6.exe 0x6b1010` DmgHead, `0x6b1680`
                     // DmgBody, `0x6b29f0` DmgLegL, `0x6b2cd0` DmgLegR): shots from behind
@@ -767,7 +767,7 @@ fn fire_fx(
                     // legshots pick left/right knee-buckle (`g00` 22 / 24).
                     let enemy_right = tf.rotation * Vec3::X;
                     let next = if knockdown {
-                        EnemyAction::Knockdown
+                        if from_back { EnemyAction::KnockdownBack } else { EnemyAction::Knockdown }
                     } else if headshot && enemy.ai.poise_damage >= enemy.ai.archetype.knockdown_poise() * 0.45 {
                         // High-poise headshot drops J'avo to one knee (`cEm1000ActDmgKneeDownFaceUp`,
                         // clip 76), opening them up for a Coup-de-Grâce melee finisher!

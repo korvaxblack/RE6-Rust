@@ -3632,9 +3632,10 @@ struct BreakableBox { hp: f32, drop_seed: u32 }
 /// Override per state with `ENEMY_CLIP_IDLE/WALK/RUN/BACK/ATTACK/ATTACK2/DMG_HEAD/DMG_BODY/KNOCKDOWN/DEATH`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum EnemyAction {
-    Idle, Walk, Run, BackStep, StepL, StepR, RollF, RollL, RollR, Guard, Find, Taunt,
-    RangedAim, RangedFire, RangedReload, Attack, Attack2, DashAttack,
-    DmgHead, DmgHeadBack, DmgBody, DmgBodyBack, DmgLegL, DmgLegR, DmgKneeDown, DmgFlash, DmgFire, Knockdown, Death,
+    Idle, Walk, Run, BackStep, StepL, StepR, RollF, RollL, RollR, TurnR, TurnL, Guard, Find, Taunt,
+    RangedAim, RangedFire, RunFire, RangedReload, Attack, Attack2, DashAttack,
+    DmgHead, DmgHeadBack, DmgBody, DmgBodyBack, DmgLegL, DmgLegR, DmgKneeDown, DmgFlash, DmgFire,
+    Knockdown, KnockdownBack, Death,
     // Native `uEm1000` traversal & map-interactable actions (`em1000_g00.lmt` 210..248):
     Up1m, Up2m, Up3m, Down1m, JumpDown, JumpLand, Over1m,
     LadderStart, LadderClimb, LadderTopOut,
@@ -3654,6 +3655,7 @@ impl EnemyAction {
                 | Self::DmgFlash
                 | Self::DmgFire
                 | Self::Knockdown
+                | Self::KnockdownBack
         )
     }
 
@@ -3790,15 +3792,16 @@ struct EnemyModel {
     /// `[23..25]`: step_l (`ghga` 10), step_r (`ghga` 12), dmg_knee_down (`g00` 76)
     /// `[26..29]`: dmg_head_back (`g00` 16), dmg_body_back (`g00` 32), dmg_leg_l (`g00` 22), dmg_leg_r (`g00` 24)
     /// `[30..31]`: roll_f (`ghga` 16, `cEm1000ActRollF` `0x699f80`), find (`ghga` 52, `cEm1000ActFind` `0x699340`)
-    /// `[32..35]`: roll_l (`ghga` 18), roll_r (`ghga` 20), dmg_flash (`g00` 132), dmg_fire (`g00` 126).
-    clips: [Option<AnimBlock>; 36],
-    /// Alternate `gcca` stance/locomotion/attack/taunt/dash-attack/roll/find/guard clips for `MeleeBlade` J'avo:
-    /// `[idle, walk, run, back, attack (84), attack2 (88), taunt (114), dash_attack (98), roll_f (16+17), find (52+53), guard (112)]`.
-    clips_kama: [Option<AnimBlock>; 11],
-    /// Native Bank 1 firearm locomotion, aim-ready, shooting, gun-butt bash, taunt, alert, & reload clips
-    /// (`BH6.exe 0x6812a0/0x6822a0/0x683c00/0x6a8140/0x6997e0/0x699340/0x6a8680/0x6aa1a0/0x6a9580`) keyed by `mWeaponId`:
-    /// `[idle, walk, run, back, ranged_fire (84/85), aim_ready (66/67), gun_blow (88/89), taunt (116/114), find (52+53), reload (66+101/106/100)]`.
-    clips_firearms: std::collections::HashMap<u32, [Option<AnimBlock>; 10]>,
+    /// `[32..35]`: roll_l (`ghga` 18), roll_r (`ghga` 20), dmg_flash (`g00` 132), dmg_fire (`g00` 126)
+    /// `[36..38]`: turn_r (`ghga` 8), turn_l (`ghga` 58), knockdown_back (`g00` 88).
+    clips: [Option<AnimBlock>; 39],
+    /// Alternate `gcca` stance/locomotion/attack/taunt/dash-attack/roll/find/guard/turn clips for `MeleeBlade` J'avo:
+    /// `[idle, walk, run, back, attack (84), attack2 (88), taunt (114), dash_attack (98), roll_f (16+17), find (52+53), guard (112), turn_r (8+9)]`.
+    clips_kama: [Option<AnimBlock>; 12],
+    /// Native Bank 1 firearm locomotion, aim-ready, shooting, gun-butt bash, taunt, alert, reload,
+    /// turn, & SMG run-fire clips keyed by `mWeaponId`:
+    /// `[idle, walk, run, back, ranged_fire (84/85), aim_ready (66/67), gun_blow (88/89), taunt (116/114), find (52+53), reload (66+101/106/100), turn_r (8+9), turn_l (58+59), run_fire (4+95)]`.
+    clips_firearms: std::collections::HashMap<u32, [Option<AnimBlock>; 13]>,
 }
 
 impl EnemyModel {
@@ -3826,7 +3829,7 @@ impl EnemyModel {
                 _ => 11,
             },
             EnemyAction::Taunt => 12,
-            EnemyAction::RangedAim | EnemyAction::RangedFire | EnemyAction::RangedReload => 0,
+            EnemyAction::RangedAim | EnemyAction::RangedFire | EnemyAction::RunFire | EnemyAction::RangedReload => 0,
             EnemyAction::Up1m => 13,
             EnemyAction::Up2m => 14,
             EnemyAction::Up3m => 15,
@@ -3851,6 +3854,9 @@ impl EnemyModel {
             EnemyAction::Guard => 0,
             EnemyAction::DmgFlash => 34,
             EnemyAction::DmgFire => 35,
+            EnemyAction::TurnR => 36,
+            EnemyAction::TurnL => 37,
+            EnemyAction::KnockdownBack => 38,
         };
         // Native bank matching:
         // - `MeleeBlade` (`uWp1205/1206/1208/1212`) uses `gcca` upper-body overlays (`41/3/5/7`)
@@ -3868,6 +3874,7 @@ impl EnemyModel {
                 EnemyAction::RollF => Some(8),
                 EnemyAction::Find => Some(9),
                 EnemyAction::Guard => Some(10),
+                EnemyAction::TurnR | EnemyAction::TurnL => Some(11),
                 _ if idx < 6 => Some(idx),
                 _ if idx == 12 => Some(6),
                 _ => None,
@@ -3892,6 +3899,9 @@ impl EnemyModel {
                 EnemyAction::Taunt => Some(7),
                 EnemyAction::Find => Some(8),
                 EnemyAction::RangedReload => Some(9),
+                EnemyAction::TurnR => Some(10),
+                EnemyAction::TurnL => Some(11),
+                EnemyAction::RunFire => Some(12),
                 _ if idx < 4 => Some(idx),
                 _ => None,
             };
@@ -6723,13 +6733,15 @@ fn setup(
                                         enemy_clip_merged(&ghga, 16, k, 17), // cEm1000ActRollF (`0x699f80`: 0x210 + 0x111)
                                         enemy_clip_merged(&ghga, 52, k, 53), // cEm1000ActFind (`0x699340`: 0x234 + 53)
                                         enemy_clip(k, "ENEMY_SWORD_GUARD", 112), // cEm1000ActAtkOneHandGuard (`0x6a6680`)
+                                        enemy_clip_merged(&ghga, 8, k, 9),       // cEm1000ActTurn (`0x6977b0`)
                                     ]
                                 } else {
-                                    [None, None, None, None, None, None, None, None, None, None, None]
+                                    [None, None, None, None, None, None, None, None, None, None, None, None]
                                 };
                                 // Native Bank 1 firearm locomotion, aim-ready, shooting, gun-butt bash,
                                 // intimidation taunt (`cEm1000ActIkakuMachine` `0x6997e0`), alert (`0x699340`),
-                                // & tactical reload (`0x6a8680`/`0x6aa1a0`/`0x6a9580`):
+                                // tactical reload (`0x6a8680`/`0x6aa1a0`/`0x6a9580`), quick-turn (`0x6977b0`/`0x697e80`),
+                                // & SMG run-and-gun (`cEm1000ActAtkMachineRunFire` `0x6a84e0`):
                                 let mut clips_firearms = std::collections::HashMap::new();
                                 clips_firearms.insert(
                                     0x70150u32,
@@ -6744,6 +6756,9 @@ fn setup(
                                         enemy_clip(&ghga, "ENEMY_CLIP_SMG_TAUNT", 116), // 0x274/0x275 IkakuMachine
                                         enemy_clip(&ghga, "ENEMY_CLIP_SMG_FIND", 52),   // 0x234/0x235 Find
                                         enemy_clip_merged(&ghga, 66, &ghga, 101),       // 0x242/0x265 MachineReload
+                                        enemy_clip(&ghga, "ENEMY_CLIP_SMG_TURNR", 8),   // 0x208/0x209 Turn
+                                        enemy_clip(&ghga, "ENEMY_CLIP_SMG_TURNL", 58),  // 0x23a/0x23b TurnL
+                                        enemy_clip_merged(&ghga, 4, &ghga, 95),         // 0x204/0x25f MachineRunFire
                                     ],
                                 );
                                 for (wid, rel, own_aim, own_taunt, reload_slot) in [
@@ -6778,6 +6793,9 @@ fn setup(
                                                 taunt,
                                                 enemy_clip_merged(&ghga, 52, &flmt, 53),
                                                 reload,
+                                                enemy_clip_merged(&ghga, 8, &flmt, 9),
+                                                enemy_clip_merged(&ghga, 58, &flmt, 59),
+                                                None,
                                             ],
                                         );
                                     }
@@ -6828,6 +6846,9 @@ fn setup(
                                         enemy_clip(&ghga, "ENEMY_CLIP_ROLL_R", 20),        // 0x214/0x215 cEm1000ActRollR
                                         enemy_clip(&g00,  "ENEMY_CLIP_DMG_FLASH", 132),    // 0x084/0x085 cEm1000ActDmgFlash
                                         enemy_clip(&g00,  "ENEMY_CLIP_DMG_FIRE", 126),     // 0x07e/0x07f cEm1000ActDmgFire
+                                        enemy_clip(&ghga, "ENEMY_CLIP_TURN_R", 8),         // 0x208/0x209 cEm1000ActTurn
+                                        enemy_clip(&ghga, "ENEMY_CLIP_TURN_L", 58),        // 0x23a/0x23b cEm1000ActTurnL
+                                        enemy_clip(&g00,  "ENEMY_CLIP_KNOCKDOWN_B", 88),   // 0x058/0x059 rear knockdown
                                     ],
                                     clips_kama,
                                     clips_firearms,
@@ -16942,8 +16963,11 @@ fn enemy_chase(
                     | EnemyAction::RollF
                     | EnemyAction::RollL
                     | EnemyAction::RollR
+                    | EnemyAction::TurnR
+                    | EnemyAction::TurnL
                     | EnemyAction::Guard
                     | EnemyAction::RangedReload
+                    | EnemyAction::RunFire
                     | EnemyAction::Find
             )
             || enemy.action.is_traversal()
@@ -16956,7 +16980,10 @@ fn enemy_chase(
                         | EnemyAction::RollF
                         | EnemyAction::RollL
                         | EnemyAction::RollR
+                        | EnemyAction::TurnR
+                        | EnemyAction::TurnL
                         | EnemyAction::Guard
+                        | EnemyAction::RunFire
                         | EnemyAction::Find
                 )
             {
@@ -16980,12 +17007,19 @@ fn enemy_chase(
             } else {
                 if matches!(
                     enemy.action,
-                    EnemyAction::StepL | EnemyAction::StepR | EnemyAction::Find | EnemyAction::RangedReload
+                    EnemyAction::StepL
+                        | EnemyAction::StepR
+                        | EnemyAction::TurnR
+                        | EnemyAction::TurnL
+                        | EnemyAction::RunFire
+                        | EnemyAction::Find
+                        | EnemyAction::RangedReload
                 ) {
                     let d = player.translation - tf.translation;
                     let ty = d.x.atan2(d.z);
                     enemy.target_yaw = ty;
-                    tf.rotation = tf.rotation.slerp(Quat::from_rotation_y(ty), (dt * 6.5).min(1.0));
+                    let spd = if matches!(enemy.action, EnemyAction::TurnR | EnemyAction::TurnL) { 6.0 } else { 6.5 };
+                    tf.rotation = tf.rotation.slerp(Quat::from_rotation_y(ty), (dt * spd).min(1.0));
                 }
                 enemy.strafe_xz = Vec2::ZERO;
                 enemy.stuck_secs = 0.0;
@@ -17204,6 +17238,13 @@ fn enemy_chase(
             AiIntent::Guard => EnemyAction::Guard,
             AiIntent::Taunt => EnemyAction::Taunt,
             AiIntent::RangedFire => EnemyAction::RangedAim,
+            AiIntent::RunFire => {
+                if enemy._weapon_id == 0x70150 {
+                    EnemyAction::RunFire
+                } else {
+                    EnemyAction::RangedAim
+                }
+            }
             AiIntent::Attack { variant } => {
                 if variant == 1 && anims.models.get(&enemy.stem).is_some_and(|m| m.clip(EnemyAction::Attack2, 0, enemy.ai.weapon_class, enemy._weapon_id).is_some()) {
                     EnemyAction::Attack2
@@ -17213,6 +17254,22 @@ fn enemy_chase(
             }
             AiIntent::DashAttack => EnemyAction::DashAttack,
         };
+        // Native 180° quick-turn (`cEm1000ActTurn` `0x6977b0` / `TurnL` `0x697e80`): when the
+        // player flanks directly behind a standing/walking J'avo (`|yaw_err| > 123°`), trigger an
+        // authentic 41-frame pivot turn instead of rotating like a turret.
+        let yaw_err = (target_yaw - facing_yaw + std::f32::consts::PI)
+            .rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        if matches!(enemy.action, EnemyAction::Idle | EnemyAction::Walk)
+            && matches!(next, EnemyAction::Idle | EnemyAction::Walk | EnemyAction::Run)
+            && !on_stairs
+            && yaw_err.abs() > 2.15
+        {
+            let turn_act = if yaw_err >= 0.0 { EnemyAction::TurnL } else { EnemyAction::TurnR };
+            let pose = snapshot(&enemy);
+            enemy.set_action(turn_act, 0.12, &pose);
+            continue;
+        }
 
         // Native `uEm1000` traversal & map-interactable triggers (`BH6.exe 0x65c3f0..0x65dd20`):
         // Ladders (`em1000_g00` 230/244/248), 1m/2m/3m climb-ups (`210/214/216`), 1m drop (`212`),
@@ -17942,9 +17999,10 @@ fn animate_enemies(
                         }
                     } else if outcome.force_knockdown || enemy.ai.on_hit(outcome.poise, false) == Some(true) {
                         rights.0.release(bits);
-                        enemy.set_action(EnemyAction::Knockdown, 0.08, &pose);
+                        let kd = if from_back { EnemyAction::KnockdownBack } else { EnemyAction::Knockdown };
+                        enemy.set_action(kd, 0.08, &pose);
                         info!(
-                            "melee{} knockdown! dmg={dmg:.0} hp={:.0}",
+                            "melee{} knockdown ({kd:?})! dmg={dmg:.0} hp={:.0}",
                             if is_counter { " COUNTER" } else if stunned { " FINISHER" } else { "" },
                             enemy.health
                         );
@@ -18138,19 +18196,19 @@ fn animate_enemies(
                     enemy.set_action(EnemyAction::RangedFire, 0.08, &pose);
                 }
             }
-            EnemyAction::RangedFire => {
+            EnemyAction::RangedFire | EnemyAction::RunFire => {
                 // Weapon-specific firing cadence & damage synced to native 40-frame `84/85` firing
-                // clips (`cEm1000ActAtkMachine` `0x254/0x255`, `Sniper`/`Rocket`/`Minimi` `0x154/0x155`):
-                // - SMG (`0x70150`): 3-round burst at f10/f18/f26, 7 dmg
-                // - Assault Rifle (`0x70152`): 3-round burst at f10/f17/f24, 9 dmg
-                // - Sniper (`0x70151`): single telegraphed shot at f18, 22 dmg
-                // - RPG (`0x70154`): heavy telegraphed shot at f20, 32 dmg
+                // clips and `cEm1000ActAtkMachineRunFire` (`0x6a84e0`, `ghga 4 + 95` run-and-gun):
                 let (shot_frames, dmg_per_hit, end_frame, cd_base): (&[f32], i16, f32, f32) =
-                    match enemy._weapon_id {
-                        0x70151 => (&[18.0], 22, 38.0, 3.60),
-                        0x70154 => (&[20.0], 32, 38.0, 4.40),
-                        0x70152 => (&[10.0, 17.0, 24.0], 9, 38.0, 2.75),
-                        _ => (&[10.0, 18.0, 26.0], 7, 38.0, 2.50),
+                    if enemy.action == EnemyAction::RunFire {
+                        (&[16.0, 28.0, 40.0], 7, 56.0, 2.65)
+                    } else {
+                        match enemy._weapon_id {
+                            0x70151 => (&[18.0], 22, 38.0, 3.60),
+                            0x70154 => (&[20.0], 32, 38.0, 4.40),
+                            0x70152 => (&[10.0, 17.0, 24.0], 9, 38.0, 2.75),
+                            _ => (&[10.0, 18.0, 26.0], 7, 38.0, 2.50),
+                        }
                     };
                 let b_idx = enemy.burst_fired as usize;
                 if b_idx < shot_frames.len() && enemy.anim_t >= shot_frames[b_idx] {
@@ -18366,6 +18424,8 @@ fn animate_enemies(
             | EnemyAction::RollF
             | EnemyAction::RollL
             | EnemyAction::RollR
+            | EnemyAction::TurnR
+            | EnemyAction::TurnL
             | EnemyAction::RangedReload
             | EnemyAction::Find
             | EnemyAction::DmgHead
@@ -18376,7 +18436,8 @@ fn animate_enemies(
             | EnemyAction::DmgLegR
             | EnemyAction::DmgKneeDown
             | EnemyAction::DmgFlash
-            | EnemyAction::Knockdown => {
+            | EnemyAction::Knockdown
+            | EnemyAction::KnockdownBack => {
                 if enemy.anim_t >= end {
                     enemy.set_action(EnemyAction::Idle, 0.18, &pose);
                 }
@@ -18576,7 +18637,14 @@ fn tick_thrown_utilities(
                         // burning flail with incendiary DoT!
                         enemy.set_action(EnemyAction::DmgFire, 0.08, &[]);
                     } else {
-                        enemy.set_action(EnemyAction::Knockdown, 0.08, &[]);
+                        let blast_dir = (etf.translation - pos).normalize_or_zero();
+                        let efwd = etf.rotation * Vec3::Z;
+                        let from_back = efwd.x * blast_dir.x + efwd.z * blast_dir.z > 0.0;
+                        enemy.set_action(
+                            if from_back { EnemyAction::KnockdownBack } else { EnemyAction::Knockdown },
+                            0.08,
+                            &[],
+                        );
                     }
                 }
             }
@@ -24482,22 +24550,23 @@ mod enemy_weapon_tests {
         let ghga = Lmt::parse(&std::fs::read(&ghga_p).unwrap()).unwrap();
         let g00 = Lmt::parse(&std::fs::read(&g00_p).unwrap()).unwrap();
         // Native directional, leg-hit, & elemental staggers (`0x6b1010..0x6baa20`).
-        for id in [14usize, 16, 22, 24, 32, 34, 76, 86, 126, 132] {
+        for id in [14usize, 16, 22, 24, 32, 34, 76, 86, 88, 126, 132] {
             assert!(g00.blocks.iter().any(|b| b.id == id), "em1000_g00.lmt missing slot {id}");
         }
-        // SMG aim-ready (66), fire (84), gun-butt bash (88), RollF/L/R (16/18/20), Find (52),
-        // MachineReload upper (101), & IkakuMachine (116).
-        for id in [16usize, 18, 20, 52, 66, 84, 88, 101, 116] {
+        // SMG aim-ready (66), fire (84), gun-butt bash (88), RollF/L/R (16/18/20), TurnR/L (8/58),
+        // Find (52), RunFire upper (95), MachineReload upper (101), & IkakuMachine (116).
+        for id in [8usize, 16, 18, 20, 52, 58, 66, 84, 88, 95, 101, 116] {
             assert!(ghga.blocks.iter().any(|b| b.id == id), "em1000_ghga.lmt missing slot {id}");
         }
         assert!(enemy_clip_merged(&ghga, 66, &ghga, 101).is_some(), "SMG MachineReload merged clip missing");
-        // Blade DashAttack (98, 0x6a6480), RollF upper (17, 0x699f80), Find upper (53, 0x699340),
+        assert!(enemy_clip_merged(&ghga, 4, &ghga, 95).is_some(), "SMG MachineRunFire merged clip missing");
+        // Blade TurnR (9), DashAttack (98, 0x6a6480), RollF upper (17, 0x699f80), Find upper (53, 0x699340),
         // & OneHandGuard (112, 0x6a6680).
         let gcca = Lmt::parse(&std::fs::read(root.join("uWp1206/soft/chara/em/em1000/motsoft/em1000_gcca.lmt")).unwrap()).unwrap();
-        for id in [17usize, 53, 98, 112] {
+        for id in [9usize, 17, 53, 98, 112] {
             assert!(gcca.blocks.iter().any(|b| b.id == id), "em1000_gcca.lmt missing slot {id}");
         }
-        // AR (gmma), Sniper (gsra), RPG (grla): Walk (3), Find (53), AimReady (66/67), Fire (84), GunBlow (88), Reload (106/100).
+        // AR (gmma), Sniper (gsra), RPG (grla): Walk (3), TurnR/L (9/59), Find (53), AimReady (66/67), Fire (84), GunBlow (88), Reload (106/100).
         for (rel, own_aim, reload_slot) in [
             ("uWp1201/soft/chara/em/em1000/motsoft/em1000_gsra.lmt", false, 100usize),
             ("uWp1202/soft/chara/em/em1000/motsoft/em1000_gmma.lmt", true, 106usize),
@@ -24505,6 +24574,8 @@ mod enemy_weapon_tests {
         ] {
             let lmt = Lmt::parse(&std::fs::read(root.join(rel)).unwrap()).unwrap();
             assert!(enemy_clip_merged(&ghga, 2, &lmt, 3).is_some(), "{rel} Walk merged clip missing");
+            assert!(enemy_clip_merged(&ghga, 8, &lmt, 9).is_some(), "{rel} TurnR merged clip missing");
+            assert!(enemy_clip_merged(&ghga, 58, &lmt, 59).is_some(), "{rel} TurnL merged clip missing");
             assert!(enemy_clip_merged(&ghga, 52, &lmt, 53).is_some(), "{rel} Find merged clip missing");
             assert!(lmt.blocks.iter().any(|b| b.id == reload_slot), "{rel} Reload slot {reload_slot} missing");
             let aim = if own_aim {

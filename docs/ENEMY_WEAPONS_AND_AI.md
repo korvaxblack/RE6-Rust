@@ -89,7 +89,9 @@ In `cEm1000ActWalk` (`0x695a30`) and `cEm1000ActRun` (`0x696240`), unmutated `uE
   - `cEm1000ActRollF` (`0x699f80`), `RollL` (`0x69a080`), `RollR` (`0x69a410`): `ghga 16/17` (`0x210/0x211`, 106f + `gcca 17` blade upper), `ghga 18/19` (`0x212/0x213`, 86f), `ghga 20/21` (`0x214/0x215`, 86f) — triggered on nearby live grenades (`< 380 cm`) and agile aimed-at J'avo.
   - `cEm1000ActAtkOneHandGuard` (`0x6a6680`): `gcca 112/113` (81f) — blade J'avo guard stance deflecting frontal non-headshot/non-legshot gunfire (`×0.35` dmg, no stagger).
   - `cEm1000ActAtkMachineReload` (`0x6a8680`), `SniperReload` (`0x6aa1a0`), `RocketReload` (`0x6a9580`): `ghga 66+101` (SMG, 211f), `gmma 106/107` (AR, 266f), `gsra 100/101` (Sniper, 236f), `grla 100/101` (RPG, 261f) triggered after `mag_bursts` empties (`3/4/2/1`).
-  - `cEm1000ActDmgFlash` (`0x6baa20`) & `DmgFire` (`0x6b9d60`): `g00 132/133` (181f blinded stagger, Coup-de-Grâce eligible) & `g00 126/127` (259f burning flail with DoT).
+  - `cEm1000ActAtkMachineRunFire` (`0x6a84e0`): `ghga 4` lower + `ghga 95` (`0x25f`) upper — SMG Skirmisher run-and-gun 3-round burst (`340..760 cm`).
+  - `cEm1000ActTurn` (`0x6977b0`, `ghga 8/9`) & `TurnL` (`0x697e80`, `ghga 58/59`) + per-weapon `9/59` upper overlays — 41f 180° quick-turns when flanked from behind (`|yaw_err| > 123°`).
+  - `cEm1000ActDmgFlash` (`0x6baa20`), `DmgFire` (`0x6b9d60`), & directional knockdowns: `g00 132/133` (181f blinded stagger, Coup-de-Grâce eligible), `g00 126/127` (259f burning flail with DoT), `g00 86/87` front knockdown vs `g00 88/89` (`KnockdownBack`, 156f) rear knockdown.
   - `cEm1000ActFind` (`0x699340`): `ghga 52` (`0x234`, 31f) + per-weapon `53` (`ghga`/`gcca`/`gmma`/`gsra`/`grla`) — triggered when an unaware J'avo spots/hears the player from `Idle`.
   - `cEm1000ActIkakuMachine` (`0x6997e0`): native firearm intimidation taunts `ghga 116/117` (`0x274/0x275`, 341f) and `gmma 114/115` (51f for AR/LMG).
 - **Native firearm aim-ready telegraph, shooting, gun-butt bash, & pitch tracking (`BH6.exe 0x6812a0`, `0x6822a0`, `0x683c00`, `0x6a8140`):**

@@ -128,6 +128,8 @@ pub enum AiIntent {
     Guard,
     Taunt,
     RangedFire,
+    /// Run-and-gun SMG burst (`cEm1000ActAtkMachineRunFire`, `BH6.exe 0x6a84e0`, `ghga 4 + 95`).
+    RunFire,
     Attack { variant: u8 },
     /// Running blade lunge (`cEm1000ActAtkOneHandDash`, `BH6.exe 0x6a6480`, `gcca` slot 98).
     DashAttack,
@@ -523,6 +525,18 @@ impl EnemyAi {
                 && rights.try_acquire(id, kills)
             {
                 self.token_hold_t = 0.0;
+                // Native `cEm1000ActAtkMachineRunFire` (`BH6.exe 0x6a84e0`): agile Skirmisher
+                // firearm J'avo (SMG) closing in at 340..760 cm can spray while advancing!
+                if self.archetype != EnemyArchetype::Heavy
+                    && (340.0..=760.0).contains(&dist_xz)
+                    && id % 3 == 0
+                {
+                    return AiDecision {
+                        intent: AiIntent::RunFire,
+                        target_yaw: yaw_to_player,
+                        strafe_xz: [0.0, 0.0],
+                    };
+                }
                 return AiDecision {
                     intent: AiIntent::RangedFire,
                     target_yaw: yaw_to_player,
@@ -1323,5 +1337,21 @@ mod tests {
             4, [0.0, 0.0, 420.0], 0.0, [0.0, 0.0, 0.0], 0.016, 0.0, 0, None, &mut rights, true, true, 0.0, false,
         );
         assert!(matches!(roll.intent, AiIntent::RollL | AiIntent::RollR));
+    }
+
+    #[test]
+    fn smg_skirmisher_can_trigger_run_and_gun_fire() {
+        let mut rights = AttackRights::default();
+        let mut smg = EnemyAi::with_loadout(
+            6, // 6 % 3 == 0
+            EnemyArchetype::Skirmisher,
+            EnemyWeaponClass::Firearm,
+            StageAiProfile::for_stage("s1200"),
+        );
+        smg.alert();
+        let dec = smg.think_combat(
+            6, [0.0, 0.0, 520.0], 0.0, [0.0, 0.0, 0.0], 0.016, 0.0, 0, None, &mut rights, true, false, 0.0, false,
+        );
+        assert_eq!(dec.intent, AiIntent::RunFire);
     }
 }
