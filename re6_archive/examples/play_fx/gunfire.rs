@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub fn plugin(app: &mut App) {
     app.add_audio_source::<Pcm>()
         .init_resource::<GunFx>()
+        .init_resource::<CombatFeedback>()
         .add_systems(Update, tick_fx.run_if(in_state(Screen::InGame)))
         .add_systems(
             PostUpdate,
@@ -74,6 +75,43 @@ const SHELL_VEL_JITTER: f32 = 30.0;
 const GRAVITY: f32 = 980.0;
 /// Bullet ray length (cm). ponytail: no weapon range table yet.
 const RANGE: f32 = 10000.0;
+
+#[derive(Resource)]
+pub struct CombatFeedback {
+    pub hitmarker_timer: f32,
+    pub hitmarker_color: Color,
+    pub damage_flash_timer: f32,
+}
+
+impl Default for CombatFeedback {
+    fn default() -> Self {
+        Self {
+            hitmarker_timer: 0.0,
+            hitmarker_color: Color::WHITE,
+            damage_flash_timer: 0.0,
+        }
+    }
+}
+
+impl CombatFeedback {
+    pub const HITMARKER_DUR: f32 = 0.16;
+    pub const DAMAGE_FLASH_DUR: f32 = 0.38;
+
+    pub fn trigger_hit(&mut self, critical: bool, guarded: bool) {
+        self.hitmarker_timer = Self::HITMARKER_DUR;
+        self.hitmarker_color = if guarded {
+            Color::srgb(0.75, 0.80, 0.88)
+        } else if critical {
+            Color::srgb(1.0, 0.28, 0.20)
+        } else {
+            Color::WHITE
+        };
+    }
+
+    pub fn trigger_damage(&mut self) {
+        self.damage_flash_timer = Self::DAMAGE_FLASH_DUR;
+    }
+}
 
 #[derive(Resource, Default)]
 pub struct GunFx {
@@ -365,7 +403,11 @@ fn fire_fx(
     mut cams: Query<(&GlobalTransform, &mut FollowCam), Without<Player>>,
     mut enemies: Query<(Entity, &mut Transform, &mut Enemy), Without<Player>>,
     mut boxes: Query<(Entity, &Transform, &mut BreakableBox), (Without<Player>, Without<Enemy>)>,
-    (mut round, mut sound_q): (Option<ResMut<Round>>, ResMut<audio::SoundEventQueue>),
+    (mut round, mut sound_q, mut feedback): (
+        Option<ResMut<Round>>,
+        ResMut<audio::SoundEventQueue>,
+        ResMut<CombatFeedback>,
+    ),
     col: Res<Collision>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -383,6 +425,7 @@ fn fire_fx(
     }
     if pl.melee_hits != fx.seen_melee {
         fx.seen_melee = pl.melee_hits;
+        feedback.trigger_hit(pl.melee_counter, false);
         if let Some(hit_pos) = pl.melee_hit_pos {
             let puff = cell((fx.rand() * 8.0) as u32 % 8, 4 + (fx.rand() * 4.0) as u32 % 4, 1, 1);
             let sz = if pl.melee_counter { 24.0 } else { 16.0 };
@@ -839,6 +882,7 @@ fn fire_fx(
             commands.spawn((AudioPlayer::<Pcm>(fx.enemy_pain[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol * 0.75))));
             played_pain_se = true;
         }
+        feedback.trigger_hit(headshot || dead, was_guarded);
         if dead {
             if let Some(r) = round.as_mut() {
                 r.0.kill_scored(score, bonus_type);

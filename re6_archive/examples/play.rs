@@ -78,7 +78,8 @@ use re6_archive::equipment::{
 };
 use re6_archive::enemy_ai::{AiIntent, AttackRights, EnemyAi, EnemyArchetype, EnemyWeaponClass, MercenariesMode, StageAiProfile, WaveDirector, WaveSpawnEntry};
 use re6_archive::game_mode::{
-    GameMode, MERCENARIES_CHARACTERS, MercenariesPickupKind, MercenariesRound, MercenariesStage,
+    GameMode, MERCENARIES_CHARACTERS, MercenariesPickupKind, MercenariesRank, MercenariesRound,
+    MercenariesStage,
 };
 use re6_archive::nav::NavMesh;
 use re6_archive::grip::{self, ChainSolve, DistanceField, GripMesh, GripParams};
@@ -3525,6 +3526,8 @@ fn main() {
                 .chain(),
             tick_thrown_utilities.after(animate_enemies),
             game_over_ui.after(animate_enemies),
+            combat_feedback_ui.after(animate_enemies),
+            mercenaries_results_ui.after(animate_enemies),
             debug_draw,
             auto_shot,
         )
@@ -5316,9 +5319,25 @@ struct HudMerceScore;
 #[derive(Component)]
 struct HudCrosshair;
 #[derive(Component)]
+struct HudHitmarker;
+#[derive(Component)]
+struct HudHitmarkerTick;
+#[derive(Component)]
+struct HudDamageFlash;
+#[derive(Component)]
 struct HudCombatPrompt;
 #[derive(Component)]
 struct HudBonusBanner;
+#[derive(Component)]
+struct HudResultsOverlay;
+#[derive(Component)]
+struct HudResultsTitle;
+#[derive(Component)]
+struct HudResultsRank;
+#[derive(Component)]
+struct HudResultsStats;
+#[derive(Component)]
+struct HudResultsHint;
 
 /// Live Mercenaries combat callout banner (`+10s COUNTER KILL!`, `+7s COUP DE GRACE!`,
 /// `+30s TIME BONUS!`, `STAGE CLEAR!`).
@@ -8008,6 +8027,118 @@ fn setup(
                 ));
             }
         });
+
+    // Crosshair hitmarker (4 corner ticks flashing around the reticle on gunfire/melee hit).
+    commands
+        .spawn((
+            HudHitmarker,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(50.0),
+                top: Val::Percent(50.0),
+                margin: UiRect {
+                    left: Val::Px(-14.0),
+                    top: Val::Px(-14.0),
+                    ..default()
+                },
+                width: Val::Px(28.0),
+                height: Val::Px(28.0),
+                ..default()
+            },
+        ))
+        .with_children(|hm| {
+            for (l, t) in [(3.0, 3.0), (20.0, 3.0), (3.0, 20.0), (20.0, 20.0)] {
+                hm.spawn((
+                    HudHitmarkerTick,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(l),
+                        top: Val::Px(t),
+                        width: Val::Px(5.0),
+                        height: Val::Px(5.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::WHITE),
+                ));
+            }
+        });
+
+    // Screen-edge crimson damage flash when the player takes melee or ranged damage.
+    commands.spawn((
+        HudDamageFlash,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            border: UiRect::all(Val::Px(16.0)),
+            ..default()
+        },
+        BorderColor(Color::srgba(0.95, 0.10, 0.08, 0.0)),
+        BackgroundColor(Color::srgba(0.75, 0.04, 0.04, 0.0)),
+    ));
+
+    // Native RE6 Mercenaries End-of-Round Results Overlay (`FUN_0055afd0` rank + stats + replay).
+    commands
+        .spawn((
+            HudResultsOverlay,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.02, 0.03, 0.72)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(36.0), Val::Px(26.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    row_gap: Val::Px(10.0),
+                    min_width: Val::Px(420.0),
+                    ..default()
+                },
+                BorderColor(accent),
+                BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.92)),
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    HudResultsTitle,
+                    Text::new("TIME UP"),
+                    TextFont { font_size: 36.0, ..default() },
+                    TextColor(Color::srgb(1.0, 0.82, 0.25)),
+                ));
+                card.spawn((
+                    HudResultsRank,
+                    Text::new("RANK  D"),
+                    TextFont { font_size: 46.0, ..default() },
+                    TextColor(Color::WHITE),
+                ));
+                card.spawn((
+                    HudResultsStats,
+                    Text::new(""),
+                    TextFont { font_size: 20.0, ..default() },
+                    TextColor(Color::srgb(0.90, 0.94, 0.98)),
+                ));
+                card.spawn((
+                    HudResultsHint,
+                    Text::new("Press Enter / Space / (A) to Play Again"),
+                    TextFont { font_size: 16.0, ..default() },
+                    TextColor(accent),
+                ));
+            });
+        });
 }
 
 /// Updates the top-right Mercenaries timer/score and center aim reticle.
@@ -8020,7 +8151,7 @@ fn weapon_hud(
     players: Query<(&Transform, &Player)>,
     enemies: Query<(&Transform, &Enemy), Without<Player>>,
     mut crosshair: Query<&mut Visibility, (With<HudCrosshair>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
-    mut m_timer: Query<&mut Text, (With<HudMerceTimer>, Without<HudMerceScore>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
+    mut m_timer: Query<(&mut Text, &mut TextColor), (With<HudMerceTimer>, Without<HudMerceScore>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
     mut m_score: Query<&mut Text, (With<HudMerceScore>, Without<HudMerceTimer>, Without<HudCombatPrompt>, Without<HudBonusBanner>)>,
     mut prompt: Query<(&mut Visibility, &mut Text, &mut TextColor), (With<HudCombatPrompt>, Without<HudCrosshair>, Without<HudBonusBanner>, Without<HudMerceTimer>, Without<HudMerceScore>)>,
     mut bonus_ui: Query<(&mut Visibility, &mut Text, &mut TextColor), (With<HudBonusBanner>, Without<HudCrosshair>, Without<HudCombatPrompt>, Without<HudMerceTimer>, Without<HudMerceScore>)>,
@@ -8079,17 +8210,37 @@ fn weapon_hud(
     }
     if let Some(r) = round {
         let secs = r.0.time_left.max(0.0) as u32;
-        if let Ok(mut t) = m_timer.single_mut() {
-            t.0 = if r.0.cleared {
-                "CLEAR!".into()
+        if let Ok((mut t, mut tc)) = m_timer.single_mut() {
+            if r.0.cleared {
+                t.0 = "CLEAR!".into();
+                tc.0 = Color::srgb(1.0, 0.88, 0.28);
+            } else if r.0.time_left <= 0.0 {
+                t.0 = "00:00".into();
+                tc.0 = Color::srgb(1.0, 0.28, 0.22);
             } else {
-                format!("{:02}:{:02}", secs / 60, secs % 60)
-            };
+                t.0 = format!("{:02}:{:02}", secs / 60, secs % 60);
+                if r.0.time_left <= 30.0 {
+                    let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 7.5).sin();
+                    tc.0 = Color::srgb(1.0, 0.24 + 0.42 * pulse, 0.20);
+                } else {
+                    tc.0 = Color::WHITE;
+                }
+            }
         }
         if let Ok(mut t) = m_score.single_mut() {
+            let combo_str = if r.0.combo > 0 {
+                format!("COMBO x{} ({:.1}s +{})", r.0.combo, r.0.combo_timer, r.0.combo_bonus_pending)
+            } else {
+                format!("COMBO 0")
+            };
+            let buff_str = if r.0.combo_bonus_timer > 0.0 {
+                format!("  |  2X {:.0}s", r.0.combo_bonus_timer)
+            } else {
+                String::new()
+            };
             t.0 = format!(
-                "SCORE {}  |  COMBO {}  |  KILLS {}/{}",
-                r.0.score, r.0.combo, r.0.kills, r.0.kill_quota
+                "SCORE {}  |  {}  |  KILLS {}/{}{}",
+                r.0.score, combo_str, r.0.kills, r.0.kill_quota, buff_str
             );
         }
         if r.0.cleared && banner.timer <= 0.0 {
@@ -8112,6 +8263,136 @@ fn weapon_hud(
             *bv = Visibility::Hidden;
         }
     }
+}
+
+/// Ticks crosshair hitmarker and screen-edge crimson damage flash feedback.
+fn combat_feedback_ui(
+    time: Res<Time>,
+    mut feedback: ResMut<gunfire::CombatFeedback>,
+    mut hitmarker: Query<&mut Visibility, (With<HudHitmarker>, Without<HudDamageFlash>)>,
+    mut hm_ticks: Query<&mut BackgroundColor, (With<HudHitmarkerTick>, Without<HudDamageFlash>)>,
+    mut dmg_flash: Query<(&mut Visibility, &mut BorderColor, &mut BackgroundColor), (With<HudDamageFlash>, Without<HudHitmarker>, Without<HudHitmarkerTick>)>,
+) {
+    let dt = time.delta_secs();
+    if feedback.hitmarker_timer > 0.0 {
+        feedback.hitmarker_timer = (feedback.hitmarker_timer - dt).max(0.0);
+    }
+    if feedback.damage_flash_timer > 0.0 {
+        feedback.damage_flash_timer = (feedback.damage_flash_timer - dt).max(0.0);
+    }
+    if let Ok(mut vis) = hitmarker.single_mut() {
+        if feedback.hitmarker_timer > 0.0 {
+            *vis = Visibility::Inherited;
+            let a = (feedback.hitmarker_timer / gunfire::CombatFeedback::HITMARKER_DUR).clamp(0.0, 1.0);
+            let c = feedback.hitmarker_color.with_alpha(a);
+            for mut bg in &mut hm_ticks {
+                bg.0 = c;
+            }
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+    if let Ok((mut vis, mut border, mut bg)) = dmg_flash.single_mut() {
+        if feedback.damage_flash_timer > 0.0 {
+            *vis = Visibility::Inherited;
+            let k = (feedback.damage_flash_timer / gunfire::CombatFeedback::DAMAGE_FLASH_DUR).clamp(0.0, 1.0);
+            border.0 = Color::srgba(0.95, 0.08, 0.08, 0.65 * k);
+            bg.0 = Color::srgba(0.75, 0.03, 0.03, 0.14 * k);
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+}
+
+/// Shows the native RE6 Mercenaries end-of-round Results screen (`FUN_0055afd0` rank + stats)
+/// when the round ends by `STAGE CLEAR!` or `TIME UP`, and restarts cleanly on Enter/Space/(A).
+fn mercenaries_results_ui(
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    mut round: Option<ResMut<Round>>,
+    mut banner: ResMut<CombatBanner>,
+    mut feedback: ResMut<gunfire::CombatFeedback>,
+    mut players: Query<(&mut Transform, &mut Player, &mut PlayerAction), Without<FollowCam>>,
+    mut cams: Query<&mut FollowCam>,
+    mut overlay: Query<&mut Visibility, With<HudResultsOverlay>>,
+    mut title_q: Query<(&mut Text, &mut TextColor), (With<HudResultsTitle>, Without<HudResultsRank>, Without<HudResultsStats>)>,
+    mut rank_q: Query<(&mut Text, &mut TextColor), (With<HudResultsRank>, Without<HudResultsTitle>, Without<HudResultsStats>)>,
+    mut stats_q: Query<&mut Text, (With<HudResultsStats>, Without<HudResultsTitle>, Without<HudResultsRank>)>,
+) {
+    let (Some(round), Ok((mut tf, mut pl, mut manager))) = (round.as_deref_mut(), players.single_mut()) else {
+        return;
+    };
+    let show = round.0.is_over() && !pl.dead;
+    for mut vis in &mut overlay {
+        *vis = if show { Visibility::Visible } else { Visibility::Hidden };
+    }
+    if !show {
+        return;
+    }
+    let rank = round.0.rank_solo();
+    let rank_color = match rank {
+        MercenariesRank::SS => Color::srgb(1.0, 0.88, 0.25),
+        MercenariesRank::S => Color::srgb(1.0, 0.65, 0.22),
+        MercenariesRank::A => Color::srgb(0.32, 0.92, 1.0),
+        MercenariesRank::B => Color::srgb(0.38, 0.92, 0.48),
+        MercenariesRank::C => Color::WHITE,
+        MercenariesRank::D => Color::srgb(0.70, 0.72, 0.76),
+    };
+    if let Ok((mut t, mut c)) = title_q.single_mut() {
+        if round.0.cleared {
+            t.0 = "STAGE CLEAR!".into();
+            c.0 = Color::srgb(1.0, 0.88, 0.28);
+        } else {
+            t.0 = "TIME UP".into();
+            c.0 = Color::srgb(1.0, 0.55, 0.24);
+        }
+    }
+    if let Ok((mut t, mut c)) = rank_q.single_mut() {
+        t.0 = format!("RANK  {}", rank.label());
+        c.0 = rank_color;
+    }
+    if let Ok(mut t) = stats_q.single_mut() {
+        let tb = if round.0.cleared { round.0.time_bonus() } else { 0 };
+        t.0 = format!(
+            "FINAL SCORE:  {}\nKILLS:        {} / {}\nMAX COMBO:    x{}\nTIME BONUS:   +{}\nSKILL POINTS: +{}",
+            round.0.score, round.0.kills, round.0.kill_quota, round.0.max_combo, tb, rank.skill_points()
+        );
+    }
+    let restart = keys.just_pressed(KeyCode::Enter)
+        || keys.just_pressed(KeyCode::Space)
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::South));
+    if !restart {
+        return;
+    }
+    pl.hp = 150;
+    pl.dead = false;
+    pl.dead_elapsed = 0.0;
+    pl.bleedout_seconds = 0.0;
+    pl.critical_regen_seconds = 0.0;
+    pl.invuln_timer = 1.5;
+    pl.stamina = pl.stamina_max;
+    pl.status_2a08 &= !(STATUS_CRITICAL | STATUS_EXHAUSTED);
+    pl.action_state_4e68 &= !(ACTION_DEAD | ACTION_LOW_POSTURE);
+    pl.yaw = pl.spawn_yaw;
+    tf.translation = pl.spawn_pos;
+    tf.rotation = Quat::from_rotation_y(pl.spawn_yaw);
+    manager.reset();
+    release_body_action(&mut pl, Gait::Idle, 1.0);
+    for (slot, wid) in pl.loadout.weapons.clone().into_iter().enumerate() {
+        if let (Some(mag), Some((cap, _, _))) = (pl.ammo.get_mut(slot), fire_stats(wid)) {
+            *mag = cap;
+        }
+    }
+    if let Ok(mut cam) = cams.single_mut() {
+        cam.yaw = pl.spawn_yaw;
+        cam.pitch = 0.0;
+        cam.entry = None;
+        cam.xfade = None;
+    }
+    round.0 = MercenariesRound::new();
+    banner.timer = 0.0;
+    *feedback = gunfire::CombatFeedback::default();
+    info!("Mercenaries Results -> restarted round at spawn");
 }
 
 /// Fetch one authored layer from the highest-priority bank that contains it.
@@ -17655,7 +17936,11 @@ fn animate_enemies(
     collision: Res<Collision>,
     anims: Res<EnemyAnims>,
     mut rights: ResMut<EnemyAttackRights>,
-    (mut sound_q, mut banner): (ResMut<audio::SoundEventQueue>, ResMut<CombatBanner>),
+    (mut sound_q, mut banner, mut feedback): (
+        ResMut<audio::SoundEventQueue>,
+        ResMut<CombatBanner>,
+        ResMut<gunfire::CombatFeedback>,
+    ),
     mut round: Option<ResMut<Round>>,
     table: Res<ActionTable>,
     mut requests: EventWriter<ActionRequest>,
@@ -18244,6 +18529,7 @@ fn animate_enemies(
                                             EnemyArchetype::Brawler => 16,
                                         };
                                         pl.hp = (pl.hp - dmg).max(1);
+                                        feedback.trigger_damage();
                                         pl.invuln_timer = if pl.hp <= 1 { 1.4 } else { 1.05 };
                                         pl.hp_regen_delay = 5.0;
                                         pl.hp_regen_accum = 0.0;
@@ -18406,6 +18692,7 @@ fn animate_enemies(
                                 if !pl.dead && pl.invuln_timer <= 0.0 && pl.hp > 1 && !dodging {
                                     let before = pl.hp;
                                     pl.hp = (pl.hp - dmg_per_hit).max(1);
+                                    feedback.trigger_damage();
                                     pl.invuln_timer = if pl.hp <= 1 { 1.4 } else { 0.85 };
                                     pl.hp_regen_delay = 5.0;
                                     pl.hp_regen_accum = 0.0;

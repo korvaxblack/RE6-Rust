@@ -204,9 +204,13 @@ Implemented in `MercenariesRound` from `FUN_00551180`, `FUN_0055cbf0`, `FUN_0055
 * **Time-up bonus**: `floor(remaining_s * 200 / 100) * 100` (`0x017986b4` = 200; No Mercy uses
   `0x017987a8` = 300); native adds `rng % 9 + 1` (`time_bonus()` implements the deterministic part).
 * Native also ends the round early when `+0xa34 >= 150` (Merc) / 300 (No Mercy) (`FUN_00552c10`) so
-  the remaining-time bonus is awarded; not modeled yet. No scoring after time-up.
+  the remaining-time bonus is awarded (**implemented** in `MercenariesRound::KILL_QUOTA` / `cleared`).
+  No scoring after time-up; time-up commits any remaining `combo_bonus_pending` into `score`
+  (`FUN_0055afd0`), and `MercenariesRank` implements the `0x017987ac` solo/duo rank thresholds and
+  `0x0179880c` skill-point awards.
 
-Tests: `game_mode::tests::{stage_ids_map_to_mercenaries, s1200_loads_wave_scripts,
+Tests: `game_mode::tests::{stage_ids_map_to_mercenaries, kill_quota_clears_round_and_awards_time_and_combo_bonus,
+rank_thresholds_skill_points_and_time_up_combo_commit, s1200_loads_wave_scripts,
 character_slots_pick_stp_entries, s1200_pickups_cover_time_combo_and_items,
 s1200_enemy_sets_parse_placements, round_combo_and_clock, combo_bonus_buff_floor_and_tiers}`.
 

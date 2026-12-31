@@ -254,6 +254,65 @@ pub struct MercenariesPickup {
 /// Mercenaries character slots, index = `.stp` start entry (see [`MercenariesStage::spawn_point`]).
 pub const MERCENARIES_CHARACTERS: [&str; 8] = ["Leon", "Helena", "Chris", "Piers", "Jake", "Sherry", "Ada", "Agent"];
 
+/// Native RE6 Mercenaries end-of-round rank (`FUN_0055afd0`, threshold table `0x017987ac`,
+/// per-rank skill-point award table `0x0179880c`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MercenariesRank {
+    D,
+    C,
+    B,
+    A,
+    S,
+    SS,
+}
+
+impl MercenariesRank {
+    /// Solo (`0x017987ac` row 0) and Duo (`0x017987ac` row 1) score thresholds.
+    pub fn from_score(score: u32, duo: bool) -> Self {
+        let t = if duo {
+            [220_000, 180_000, 120_000, 90_000, 60_000]
+        } else {
+            [140_000, 100_000, 80_000, 60_000, 40_000]
+        };
+        if score >= t[0] {
+            Self::SS
+        } else if score >= t[1] {
+            Self::S
+        } else if score >= t[2] {
+            Self::A
+        } else if score >= t[3] {
+            Self::B
+        } else if score >= t[4] {
+            Self::C
+        } else {
+            Self::D
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SS => "SS",
+            Self::S => "S",
+            Self::A => "A",
+            Self::B => "B",
+            Self::C => "C",
+            Self::D => "D",
+        }
+    }
+
+    /// Native per-rank award (`0x0179880c`: 5000, 3000, 1500, 1000, 600, 200).
+    pub const fn skill_points(self) -> u32 {
+        match self {
+            Self::SS => 5000,
+            Self::S => 3000,
+            Self::A => 1500,
+            Self::B => 1000,
+            Self::C => 600,
+            Self::D => 200,
+        }
+    }
+}
+
 /// Round state: clock, score, combo. Constants/mechanics extracted from BH6.exe:
 /// `FUN_00551180` (120 s clock), `FUN_00553470` (15 s combo window),
 /// `FUN_0055c110`/`FUN_00553590` (base score + pending combo bonus), `FUN_0055ce60`
@@ -266,6 +325,8 @@ pub struct MercenariesRound {
     pub kills: u32,
     /// Kills in the current combo chain (native sGameMan +0x4268 per-player).
     pub combo: u32,
+    /// Highest combo chain achieved during this round.
+    pub max_combo: u32,
     /// Seconds left to extend the combo; 0 = combo broken.
     pub combo_timer: f32,
     /// Combo bonus points waiting for the combo timer to expire (native +0x4280).
@@ -299,6 +360,7 @@ impl MercenariesRound {
             score: 0,
             kills: 0,
             combo: 0,
+            max_combo: 0,
             combo_timer: 0.0,
             combo_bonus_pending: 0,
             combo_bonus_timer: 0.0,
@@ -308,11 +370,24 @@ impl MercenariesRound {
     }
     pub fn is_over(&self) -> bool { self.time_left <= 0.0 || self.cleared }
 
+    pub fn rank_solo(&self) -> MercenariesRank {
+        MercenariesRank::from_score(self.score, false)
+    }
+
+    pub fn rank_duo(&self) -> MercenariesRank {
+        MercenariesRank::from_score(self.score, true)
+    }
+
     pub fn tick(&mut self, dt: f32) {
         if self.cleared {
             return;
         }
         self.time_left = (self.time_left - dt).max(0.0);
+        if self.time_left == 0.0 && (self.combo_bonus_pending > 0 || self.combo > 0) {
+            // Native `FUN_0055afd0`: commit pending combo bonus into final score at time-up.
+            self.commit_combo();
+            self.combo_timer = 0.0;
+        }
         if self.combo_timer > 0.0 {
             self.combo_timer = (self.combo_timer - dt).max(0.0);
             if self.combo_timer == 0.0 { self.commit_combo() }
@@ -332,6 +407,7 @@ impl MercenariesRound {
         if self.is_over() { return }
         self.kills += 1;
         self.combo += 1;
+        self.max_combo = self.max_combo.max(self.combo);
         self.combo_timer = Self::COMBO_WINDOW;
         self.score = self.score.saturating_add(base).min(Self::SCORE_CAP);
         let mut bonus = combo_bonus_points(self.combo, bonus_type);
@@ -390,6 +466,36 @@ mod tests {
         assert_eq!(GameMode::for_stage("s1200"), Some(GameMode::Mercenaries));
         assert_eq!(GameMode::for_stage("s1219"), Some(GameMode::Mercenaries));
         assert_eq!(GameMode::for_stage("s0101"), None);
+    }
+
+    #[test]
+    fn rank_thresholds_skill_points_and_time_up_combo_commit() {
+        assert_eq!(MercenariesRank::from_score(0, false), MercenariesRank::D);
+        assert_eq!(MercenariesRank::from_score(39_999, false), MercenariesRank::D);
+        assert_eq!(MercenariesRank::from_score(40_000, false), MercenariesRank::C);
+        assert_eq!(MercenariesRank::from_score(60_000, false), MercenariesRank::B);
+        assert_eq!(MercenariesRank::from_score(80_000, false), MercenariesRank::A);
+        assert_eq!(MercenariesRank::from_score(100_000, false), MercenariesRank::S);
+        assert_eq!(MercenariesRank::from_score(140_000, false), MercenariesRank::SS);
+        assert_eq!(MercenariesRank::from_score(219_999, true), MercenariesRank::S);
+        assert_eq!(MercenariesRank::from_score(220_000, true), MercenariesRank::SS);
+        assert_eq!(MercenariesRank::SS.skill_points(), 5000);
+        assert_eq!(MercenariesRank::D.skill_points(), 200);
+
+        let mut r = MercenariesRound::new();
+        r.time_left = 2.0;
+        r.kill(300);
+        r.kill(300);
+        assert_eq!(r.max_combo, 2);
+        assert_eq!(r.combo_bonus_pending, 40);
+        // Time expires while combo is still active -> commits pending bonus immediately.
+        r.tick(2.5);
+        assert!(r.is_over());
+        assert_eq!(r.combo, 0);
+        assert_eq!(r.combo_bonus_pending, 0);
+        assert_eq!(r.score, 640);
+        assert_eq!(r.max_combo, 2);
+        assert_eq!(r.rank_solo(), MercenariesRank::D);
     }
 
     #[test]

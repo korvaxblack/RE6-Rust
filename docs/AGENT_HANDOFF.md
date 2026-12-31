@@ -6,6 +6,17 @@
 > **⚠ MANDATORY RULE — KEEP ONE-COMMAND COLLABORATOR SETUP IN SYNC (`scripts/setup_assets.py` & `README.md`):**
 > Whenever you add or require a new `.arc` archive, stage, character, enemy, weapon, or setup step, **update `scripts/setup_assets.py` (and `README.md` if commands change) in the same pass**. Our goal is that any collaborator or AI agent with legal access to Resident Evil 6 (PC) can run `python3 scripts/setup_assets.py` + `cargo run --release --example play -- s1200` and immediately reach our exact playable state without redoing reverse-engineering or setup work. Never commit copyrighted game binaries, `.arc`/`.fsm` assets, shader dumps, or mods to the public repo.
 
+> **▶ 2026-12-31 01:25 CST (pass 54) — NATIVE RE6 MERCENARIES RANK (`0x017987ac` / `0x0179880c`), END-OF-ROUND RESULTS OVERLAY WITH ONE-KEY REPLAY, LIVE COMBO COUNTDOWN & LOW-TIME HUD URGENCY, CROSSHAIR HITMARKERS, & SCREEN-EDGE DAMAGE FLASH (`src/game_mode.rs`, `play.rs`, `play_fx/gunfire.rs`, `docs/GAME_MODES.md`). All tests pass (9/9 `game_mode`, 131/131 `play`), zero `play` warnings, release binary built, headless `s1200` `em00` verified (`/tmp/t_s1200_pass54.png`). No new `.arc` archives required (`scripts/setup_assets.py` stays in sync).**
+> - **Native RE6 Mercenaries Rank & Time-Up Finalization (`src/game_mode.rs`):**
+>   - Added `MercenariesRank` (`SS`/`S`/`A`/`B`/`C`/`D`) implementing exact `BH6.exe 0x017987ac` solo (`140k/100k/80k/60k/40k/0`) & duo (`220k/180k/120k/90k/60k/0`) thresholds and `0x0179880c` skill-point awards (`5000/3000/1500/1000/600/200`).
+>   - Tracked `MercenariesRound::max_combo`, added `rank_solo()` / `rank_duo()`, and committed pending combo bonus on time-up (`FUN_0055afd0` parity) so active chains aren't lost at `00:00`.
+>   - Added unit test `game_mode::tests::rank_thresholds_skill_points_and_time_up_combo_commit`.
+> - **Mercenaries Results Screen, Live Combo Countdown, & Low-Time Urgency (`play.rs`):**
+>   - Added `HudResultsOverlay` + `mercenaries_results_ui`: displays `STAGE CLEAR!` / `TIME UP`, tier-colored `RANK SS..D`, `FINAL SCORE`, `KILLS N/150`, `MAX COMBO`, `TIME BONUS`, and `SKILL POINTS`, with clean round restart at spawn on `Enter` / `Space` / `(A)`.
+>   - Upgraded `weapon_hud` with pulsing red/amber low-time urgency (`<= 30 s`) on `HudMerceTimer` and live combo window countdown + pending bonus (`COMBO xN (12.4s +1000) | 2X 24s`) on `HudMerceScore`.
+> - **Visceral Combat Feedback (`play_fx/gunfire.rs`, `play.rs`):**
+>   - Added `CombatFeedback` resource + `combat_feedback_ui` driving a 4-corner crosshair `HudHitmarker` (white body, crimson headshot/kill/counter, silver blade-guard deflect) and a screen-edge crimson `HudDamageFlash` on incoming melee/ranged hits.
+
 > **▶ 2026-12-31 00:49 CST (pass 53) — RE6 MERCENARIES COMBAT READABILITY, NATIVE 150-KILL STAGE CLEAR QUOTA, & ICONIC 180° QUICK-TURN (`src/game_mode.rs`, `play.rs`, `docs/ROADMAP.md`). All tests pass (8/8 `game_mode`, 131/131 `play`), zero `play` warnings, release binary built, headless `s1200` `em00` verified (`/tmp/t_s1200_pass53.png`). No new `.arc` archives required (`scripts/setup_assets.py` stays in sync).**
 > - **Contextual `[F / RB] COUNTER!` & `[F / RB] COUP DE GRACE` HUD Prompts & Bonus Feed (`play.rs`):**
 >   - Added `HudCombatPrompt` (lower-center) driven by the exact `pick_melee_target` rules so players get a glowing gold `[F / RB] COUNTER!` prompt during enemy melee windups (`<= 235 cm`) and a cyan `[F / RB] COUP DE GRACE` prompt on stunned/flashed/burning J'avo.
